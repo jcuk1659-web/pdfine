@@ -1,0 +1,100 @@
+const FLAG = "size-[18px] shrink-0 overflow-hidden rounded-full ring-1 ring-black/10";
+
+function Stripes({
+  code,
+  colors,
+  vertical = false,
+}: {
+  code: string;
+  colors: string[];
+  vertical?: boolean;
+}) {
+  const clipId = `flag-${code}`;
+  return (
+    <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+      <defs>
+        <clipPath id={clipId}>
+          <circle cx="9" cy="9" r="9" />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>
+        {colors.map((color, index) =>
+          vertical ? (
+            <rect key={color} x={(18 / colors.length) * index} width={18 / colors.length} height="18" fill={color} />
+          ) : (
+            <rect key={color} y={(18 / colors.length) * index} width="18" height={18 / colors.length} fill={color} />
+          ),
+        )}
+      </g>
+    </svg>
+  );
+}
+
+export function Flag({ code }: { code: string }) {
+  if (code === "zh") {
+    return (
+      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+        <circle cx="9" cy="9" r="9" fill="#DE2910" />
+        <polygon fill="#FFDE00" points="6.2,3.4 6.9,5.4 9,5.4 7.3,6.6 7.9,8.6 6.2,7.4 4.5,8.6 5.1,6.6 3.4,5.4 5.5,5.4" />
+      </svg>
+    );
+  }
+  if (code === "ja") {
+    return (
+      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+        <circle cx="9" cy="9" r="9" fill="#ffffff" />
+        <circle cx="9" cy="9" r="3.3" fill="#BC002D" />
+      </svg>
+    );
+  }
+  if (code === "auto") {
+    return (
+      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+        <circle cx="9" cy="9" r="9" fill="#E7F3F4" />
+        <circle cx="9" cy="9" r="5.5" fill="none" stroke="#18757E" strokeWidth="1.2" />
+        <path d="M9 3.5v11M3.5 9h11" stroke="#18757E" strokeWidth="1" />
+      </svg>
+    );
+  }
+  if (code === "en") {
+    return (
+      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+        <defs>
+          <clipPath id="flag-en">
+            <circle cx="9" cy="9" r="9" />
+          </clipPath>
+        </defs>
+        <g clipPath="url(#flag-en)">
+          <rect width="18" height="18" fill="#012169" />
+          <rect x="7" width="4" height="18" fill="#ffffff" />
+          <rect y="7" width="18" height="4" fill="#ffffff" />
+          <rect x="8" width="2" height="18" fill="#C8102E" />
+          <rect y="8" width="18" height="2" fill="#C8102E" />
+        </g>
+      </svg>
+    );
+  }
+  if (code === "fr") return <Stripes code="fr" colors={["#0055A4", "#ffffff", "#EF4135"]} vertical />;
+  if (code === "de") return <Stripes code="de" colors={["#000000", "#DD0000", "#FFCE00"]} />;
+  if (code === "es") return <Stripes code="es" colors={["#AA151B", "#F1BF00", "#AA151B"]} />;
+  if (code === "ru") return <Stripes code="ru" colors={["#ffffff", "#0039A6", "#D52B1E"]} />;
+  if (code === "uk") return <Stripes code="uk" colors={["#005BBB", "#FFD500"]} />;
+  if (code === "kk") {
+    return (
+      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+        <circle cx="9" cy="9" r="9" fill="#00AFCA" />
+        <circle cx="9" cy="9" r="3" fill="#FEC50C" />
+      </svg>
+    );
+  }
+  if (code === "ko") {
+    return (
+      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
+        <circle cx="9" cy="9" r="9" fill="#ffffff" />
+        <path d="M9 5.2a3.8 3.8 0 0 1 0 7.6 1.9 1.9 0 0 1 0-3.8 1.9 1.9 0 0 0 0-3.8z" fill="#CD2E3A" />
+        <path d="M9 5.2a1.9 1.9 0 0 1 0 3.8 1.9 1.9 0 0 1 0 3.8 3.8 3.8 0 0 1 0-7.6z" fill="#0047A0" />
+      </svg>
+    );
+  }
+  return <Stripes code={code} colors={["#18757E", "#F8F9FA", "#18757E"]} />;
+}

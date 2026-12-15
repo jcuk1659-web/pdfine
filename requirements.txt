@@ -1,0 +1,19 @@
+# Python 3.11+
+# Запуск перевода одного файла: pip install -r requirements.txt
+
+# Движок PDF и OpenAI-совместимый API (DeepSeek / OpenAI)
+# 1.x — классический fitz API без тяжёлого layout-пакета из 2.x
+PyMuPDF>=1.24.14,<2
+httpx>=0.27.0
+python-dotenv>=1.0.1
+
+# Стек backend: HTTP API и Telegram-бот
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+aiogram>=3.13.0,<4
+python-multipart>=0.0.12
+pydantic-settings>=2.6.0
+
+# SQLite: ORM и асинхронный драйвер
+SQLAlchemy[asyncio]>=2.0.36
+aiosqlite>=0.20.0

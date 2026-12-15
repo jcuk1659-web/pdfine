@@ -1,0 +1,16 @@
+.env
+.env.local
+.env.*.local
+backend/data/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.next/
+*.pdf.partial
+.DS_Store
+.cursor/
+*.log
+
+document.ru.pdf

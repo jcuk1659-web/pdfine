@@ -1,0 +1,2133 @@
+"""Translate a PDF by text blocks, keeping images, vector tables, and bbox layout.
+
+Pipeline:
+1. Read type-0 blocks with ``page.get_text("dict")`` and their bboxes.
+2. Translate those strings through an OpenAI-compatible chat API.
+3. Redact only the glyphs (``fill=False``, images and line art kept).
+4. Draw the translation with a Unicode TTF, shrinking the font until it fits.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import time
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import httpx
+import pymupdf
+
+logger = logging.getLogger(__name__)
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+_MIN_FONT_SIZE = 4.5
+_ALIGN_LEFT = 0
+_ALIGN_CENTER = 1
+_ALIGN_RIGHT = 2
+
+_NEW_ITEM_RE = re.compile(r"^(?:[•●▪‣*]|\-\s|\d{1,3}[.)])")
+_MARKER_RE = re.compile(r"^(\s*(?:[•●▪‣*]|\-\s|\d{1,3}[.)])\s*)")
+_URL_RE = re.compile(r"https?://\S+")
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w.-]+\.\w+")
+_THOUSANDS_RE = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:[\u00A0\u202F\u2009 ]\d{3})+)([.,]\d+)?"
+)
+_TABLE_PAD_RIGHT = 4.5
+_LINE_GAP_SPLIT = 4.0
+
+_GLYPH_REPLACEMENTS = {
+    "℃": "°C",
+    "℉": "°F",
+    "Ω": "Ohm",
+    "Ω": "Ohm",
+    "µ": "u",
+    "≠": "!=",
+    "≈": "~",
+    "㎡": "m2",
+    "㎜": "mm",
+    "㎝": "cm",
+    "㎞": "km",
+    "㎏": "kg",
+    "\u3000": " ",
+    "；": ";",
+    "：": ":",
+    "（": "(",
+    "）": ")",
+    "，": ",",
+    "。": ".",
+}
+# Kept when the face has the glyph. Arial has these; a fallback face may not.
+_GLYPH_FALLBACKS = {
+    "≤": "<=",
+    "≥": ">=",
+    "×": "x",
+    "÷": "/",
+    "−": "-",
+    "–": "-",
+    "—": "-",
+    "·": ".",
+    "•": "-",
+}
+_LATIN_TITLE_RE = re.compile(
+    r"[A-Z][A-Z0-9&/'-]*(?:[ \t\u00a0]+[A-Z][A-Z0-9&/'-]*)+"
+)
+
+TRANSLATION_PROFILES = ("general", "legal", "technical", "marketplace")
+_PROFILE_HINTS = {
+    "general": "",
+    "legal": " Legal/contract register; keep party names and clause numbers.",
+    "technical": " Datasheet style; keep units, model codes and tolerances.",
+    "marketplace": " Short marketplace listing copy; keep brand names and SKUs.",
+}
+
+SOURCE_LANGUAGE_CODES = frozenset(
+    {
+        "auto",
+        "ru",
+        "en",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "pt",
+        "zh",
+        "ja",
+        "ko",
+        "uk",
+        "kk",
+        "be",
+        "tg",
+        "uz",
+        "ky",
+        "tr",
+        "ar",
+        "pl",
+    }
+)
+
+
+_LANGUAGE_NAMES = {
+    "auto": "the language of the fragment",
+    "ru": "Russian",
+    "en": "English",
+    "de": "German",
+    "fr": "French",
+    "es": "Spanish",
+    "it": "Italian",
+    "pt": "Portuguese",
+    "zh": "Chinese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "uk": "Ukrainian",
+    "kk": "Kazakh",
+    "be": "Belarusian",
+    "tg": "Tajik",
+    "uz": "Uzbek",
+    "ky": "Kyrgyz",
+    "tr": "Turkish",
+    "ar": "Arabic",
+    "pl": "Polish",
+}
+
+
+class PdfEngineError(Exception):
+    """Expected failure the caller can show to a user."""
+
+
+class _ParseError(Exception):
+    """Model response could not be mapped back onto the batch."""
+
+
+@dataclass(slots=True)
+class TextBlock:
+    """One visual text block and the geometry the translation must reuse."""
+
+    page_index: int
+    bbox: tuple[float, float, float, float]
+    text: str
+    font_size: float
+    color: tuple[float, float, float]
+    bold: bool
+    align: int
+    single_line: bool
+    background: tuple[float, float, float] | None
+    in_table: bool = False
+    paint_bbox: tuple[float, float, float, float] | None = None
+
+
+@dataclass(slots=True)
+class EditorBlock:
+    """Block payload for the web editor and rebuild."""
+
+    id: str
+    page_index: int
+    bbox: tuple[float, float, float, float]
+    text: str
+    translation: str
+    font_size: float
+    color: tuple[float, float, float]
+    bold: bool
+    align: int
+    single_line: bool
+    background: tuple[float, float, float] | None
+    in_table: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "page_index": self.page_index,
+            "bbox": list(self.bbox),
+            "text": self.text,
+            "translation": self.translation,
+            "font_size": self.font_size,
+            "color": list(self.color),
+            "bold": self.bold,
+            "align": self.align,
+            "single_line": self.single_line,
+            "background": list(self.background) if self.background is not None else None,
+            "in_table": self.in_table,
+        }
+
+    def to_text_block(self) -> TextBlock:
+        return TextBlock(
+            page_index=self.page_index,
+            bbox=self.bbox,
+            text=self.text,
+            font_size=self.font_size,
+            color=self.color,
+            bold=self.bold,
+            align=self.align,
+            single_line=self.single_line,
+            background=self.background,
+            in_table=self.in_table,
+        )
+
+
+def editor_block_from_dict(payload: dict, fallback_index: int = 0) -> EditorBlock:
+    bbox_raw = payload.get("bbox") or (0, 0, 0, 0)
+    bbox = (float(bbox_raw[0]), float(bbox_raw[1]), float(bbox_raw[2]), float(bbox_raw[3]))
+    color_raw = payload.get("color") or (0, 0, 0)
+    color = (float(color_raw[0]), float(color_raw[1]), float(color_raw[2]))
+    background = payload.get("background")
+    bg_tuple: tuple[float, float, float] | None = None
+    if background is not None and len(background) >= 3:
+        bg_tuple = (float(background[0]), float(background[1]), float(background[2]))
+    source_text = str(payload.get("text") or "")
+    translation = str(payload.get("translation") if payload.get("translation") is not None else source_text)
+    return EditorBlock(
+        id=str(payload.get("id") or f"b{fallback_index}"),
+        page_index=int(payload.get("page_index") or 0),
+        bbox=bbox,
+        text=source_text,
+        translation=translation,
+        font_size=float(payload.get("font_size") or 11),
+        color=color,
+        bold=bool(payload.get("bold")),
+        align=int(payload.get("align") or 0),
+        single_line=bool(payload.get("single_line", True)),
+        background=bg_tuple,
+        in_table=bool(payload.get("in_table")),
+    )
+
+
+@dataclass(slots=True)
+class TranslationResult:
+    source_path: Path
+    output_path: Path
+    pages: int
+    blocks_total: int
+    blocks_translated: int
+    editor_blocks: list[EditorBlock] = field(default_factory=list)
+    translated_page_indices: list[int] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class _FontAssets:
+    regular_path: Path
+    bold_path: Path
+    regular_name: str
+    bold_name: str
+    regular: pymupdf.Font
+    bold: pymupdf.Font
+
+
+def extract_text_blocks(
+    source: str | Path,
+    *,
+    page_indices: set[int] | None = None,
+) -> list[TextBlock]:
+    """Return text blocks with bboxes. Images and vector drawings stay unread."""
+
+    path = Path(source)
+    if not path.is_file():
+        raise PdfEngineError(f"Файл не найден: {path}")
+    try:
+        document = pymupdf.open(path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    try:
+        _ensure_open_document(document)
+        return _extract_document(document, page_indices=page_indices)
+    finally:
+        document.close()
+
+
+def count_pdf_pages(source: str | Path) -> int:
+    path = Path(source)
+    if not path.is_file():
+        raise PdfEngineError(f"Файл не найден: {path}")
+    try:
+        document = pymupdf.open(path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    try:
+        _ensure_open_document(document)
+        return int(document.page_count)
+    finally:
+        document.close()
+
+
+def page_sizes(source: str | Path) -> list[tuple[float, float]]:
+    """Return each page size in PDF points, in page order."""
+
+    path = Path(source)
+    if not path.is_file():
+        raise PdfEngineError(f"Файл не найден: {path}")
+    try:
+        document = pymupdf.open(path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    try:
+        _ensure_open_document(document)
+        return [
+            (float(page.rect.width), float(page.rect.height))
+            for page in document
+        ]
+    finally:
+        document.close()
+
+
+def render_page_previews(
+    source: str | Path,
+    output_dir: str | Path,
+    *,
+    page_indices: list[int] | None = None,
+    scale: float = 1.4,
+) -> list[Path]:
+    """Write PNG previews for the given 0-based page indices."""
+
+    path = Path(source)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        document = pymupdf.open(path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    written: list[Path] = []
+    try:
+        _ensure_open_document(document)
+        indices = page_indices if page_indices is not None else list(range(document.page_count))
+        matrix = pymupdf.Matrix(scale, scale)
+        for page_index in indices:
+            if page_index < 0 or page_index >= document.page_count:
+                continue
+            pixmap = document[page_index].get_pixmap(matrix=matrix, alpha=False)
+            dest = out / f"page-{page_index + 1}.png"
+            pixmap.save(str(dest))
+            written.append(dest)
+    finally:
+        document.close()
+    return written
+
+
+def render_layout_previews(
+    source: str | Path,
+    output_dir: str | Path,
+    blocks: list[EditorBlock] | list[dict],
+    *,
+    page_indices: list[int] | None = None,
+    scale: float = 1.4,
+) -> list[Path]:
+    """PNG of the page furniture with editor-block text removed.
+
+    Tables, rules, fills and images stay. Glyphs that belong to editable
+    blocks are redacted in memory and are not written back to the source PDF.
+    """
+
+    path = Path(source)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    parsed = [
+        item if isinstance(item, EditorBlock) else editor_block_from_dict(item, index)
+        for index, item in enumerate(blocks)
+    ]
+    try:
+        document = pymupdf.open(path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    written: list[Path] = []
+    try:
+        _ensure_open_document(document)
+        indices = page_indices if page_indices is not None else list(range(document.page_count))
+        matrix = pymupdf.Matrix(scale, scale)
+        for page_index in indices:
+            if page_index < 0 or page_index >= document.page_count:
+                continue
+            page = document[page_index]
+            rects: list[pymupdf.Rect] = []
+            for block in parsed:
+                if block.page_index != page_index:
+                    continue
+                rect = _expanded_rect(block.to_text_block(), page)
+                if rect is not None:
+                    rects.append(rect)
+            if rects:
+                try:
+                    page.clean_contents()
+                except (RuntimeError, ValueError):
+                    logger.debug("clean_contents пропущен", exc_info=True)
+                _redact_text(page, rects)
+            pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            dest = out / f"page-{page_index + 1}.png"
+            pixmap.save(str(dest))
+            written.append(dest)
+    finally:
+        document.close()
+    return written
+
+
+def translate_pdf(
+    source: str | Path,
+    output: str | Path,
+    *,
+    source_lang: str | None = None,
+    target_lang: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model: str | None = None,
+    font_path: str | Path | None = None,
+    bold_font_path: str | Path | None = None,
+    page_indices: set[int] | None = None,
+    profile: str = "general",
+) -> TranslationResult:
+    """Translate ``source`` into ``output`` without rebuilding the page."""
+
+    _load_env()
+    source_path = Path(source)
+    output_path = Path(output)
+    if not source_path.is_file():
+        raise PdfEngineError(f"Файл не найден: {source_path}")
+
+    source_lang = (source_lang or os.getenv("SOURCE_LANG") or "auto").strip() or "auto"
+    target_lang = (target_lang or os.getenv("TARGET_LANG") or "ru").strip() or "ru"
+
+    try:
+        document = pymupdf.open(source_path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+
+    partial = output_path.with_name(output_path.name + ".partial")
+    try:
+        _ensure_open_document(document)
+        if document.page_count == 0:
+            raise PdfEngineError("В PDF нет страниц.")
+        pages = document.page_count
+        selected_pages = _normalize_page_indices(page_indices, pages)
+        blocks = _extract_document(document, page_indices=set(selected_pages))
+        logger.info("Страниц: %s, текстовых блоков: %s", pages, len(blocks))
+        if not any(_needs_translation(block.text) for block in blocks):
+            document.close()
+            document = None
+            _copy_output(source_path, output_path)
+            return TranslationResult(
+                source_path=source_path,
+                output_path=output_path,
+                pages=pages,
+                blocks_total=len(blocks),
+                blocks_translated=0,
+                editor_blocks=_to_editor_blocks(blocks, {}),
+                translated_page_indices=selected_pages,
+            )
+
+        key = (api_key or os.getenv("OPENAI_API_KEY") or os.getenv("DEEPSEEK_API_KEY") or "").strip()
+        if not key:
+            raise PdfEngineError(
+                "Нет ключа API. Укажите OPENAI_API_KEY или DEEPSEEK_API_KEY в .env."
+            )
+        endpoint = (
+            base_url
+            or os.getenv("OPENAI_BASE_URL")
+            or os.getenv("DEEPSEEK_BASE_URL")
+            or "https://api.deepseek.com"
+        ).strip()
+        model_name = (
+            model or os.getenv("OPENAI_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-chat"
+        ).strip()
+        fonts = _load_fonts(font_path, bold_font_path)
+        logger.info("Шрифт: %s", fonts.regular_path)
+        if fonts.bold_path != fonts.regular_path:
+            logger.info("Жирный шрифт: %s", fonts.bold_path)
+
+        jobs, translations = _translated_jobs(
+            blocks,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            api_key=key,
+            base_url=endpoint,
+            model=model_name,
+            profile=profile,
+        )
+        editor_blocks = _to_editor_blocks(blocks, translations)
+        translated_count = len(jobs)
+        if not jobs:
+            document.close()
+            document = None
+            _copy_output(source_path, output_path)
+            return TranslationResult(
+                source_path=source_path,
+                output_path=output_path,
+                pages=pages,
+                blocks_total=len(blocks),
+                blocks_translated=0,
+                editor_blocks=editor_blocks,
+                translated_page_indices=selected_pages,
+            )
+
+        jobs = _include_source_font_runs(blocks, jobs, fonts)
+        _render(document, jobs, fonts)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        document.save(str(partial), garbage=4, deflate=True)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+    finally:
+        if document is not None:
+            document.close()
+
+    partial.replace(output_path)
+    logger.info("Сохранено: %s (переведено блоков: %s)", output_path, translated_count)
+    return TranslationResult(
+        source_path=source_path,
+        output_path=output_path,
+        pages=pages,
+        blocks_total=len(blocks),
+        blocks_translated=translated_count,
+        editor_blocks=editor_blocks,
+        translated_page_indices=selected_pages,
+    )
+
+
+def rebuild_pdf(
+    source: str | Path,
+    output: str | Path,
+    editor_blocks: list[EditorBlock] | list[dict],
+    *,
+    font_path: str | Path | None = None,
+    bold_font_path: str | Path | None = None,
+) -> TranslationResult:
+    """Write edited translations into the original PDF using the same bboxes."""
+
+    _load_env()
+    source_path = Path(source)
+    output_path = Path(output)
+    if not source_path.is_file():
+        raise PdfEngineError(f"Файл не найден: {source_path}")
+    parsed = [
+        item if isinstance(item, EditorBlock) else editor_block_from_dict(item, index)
+        for index, item in enumerate(editor_blocks)
+    ]
+    jobs: list[tuple[TextBlock, str]] = []
+    for item in parsed:
+        prepared = _sanitize_pdf_text(item.translation or item.text)
+        if not prepared.strip():
+            continue
+        block = item.to_text_block()
+        jobs.append((block, prepared))
+    try:
+        document = pymupdf.open(source_path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    partial = output_path.with_name(output_path.name + ".partial")
+    try:
+        _ensure_open_document(document)
+        pages = document.page_count
+        fonts = _load_fonts(font_path, bold_font_path)
+        if jobs:
+            _render(document, jobs, fonts, exact_size=True)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        document.save(str(partial), garbage=4, deflate=True)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+    finally:
+        document.close()
+    partial.replace(output_path)
+    translated_pages = sorted({item.page_index for item in parsed})
+    return TranslationResult(
+        source_path=source_path,
+        output_path=output_path,
+        pages=pages,
+        blocks_total=len(parsed),
+        blocks_translated=len(jobs),
+        editor_blocks=parsed,
+        translated_page_indices=translated_pages,
+    )
+
+
+def _copy_output(source_path: Path, output_path: Path) -> None:
+    if source_path.resolve() == output_path.resolve():
+        return
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source_path, output_path)
+
+
+def _load_env() -> None:
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(_PROJECT_ROOT / ".env")
+
+
+def _ensure_open_document(document: pymupdf.Document) -> None:
+    if document.needs_pass:
+        raise PdfEngineError("PDF закрыт паролем. Снимите пароль и повторите.")
+
+
+def _text_flags() -> int:
+    flags = pymupdf.TEXT_PRESERVE_WHITESPACE
+    flags |= getattr(pymupdf, "TEXT_DEHYPHENATE", 0)
+    preserve_images = getattr(pymupdf, "TEXT_PRESERVE_IMAGES", 0)
+    return flags & ~preserve_images
+
+
+def _normalize_page_indices(page_indices: set[int] | None, page_count: int) -> list[int]:
+    if page_count <= 0:
+        return []
+    if not page_indices:
+        return list(range(page_count))
+    selected = sorted(index for index in page_indices if 0 <= index < page_count)
+    if not selected:
+        raise PdfEngineError("Указанный диапазон страниц пуст.")
+    return selected
+
+
+def _to_editor_blocks(blocks: list[TextBlock], translations: dict[int, str]) -> list[EditorBlock]:
+    result: list[EditorBlock] = []
+    for index, block in enumerate(blocks):
+        translation = translations.get(id(block), block.text)
+        result.append(
+            EditorBlock(
+                id=f"p{block.page_index}-b{index}",
+                page_index=block.page_index,
+                bbox=block.bbox,
+                text=block.text,
+                translation=translation,
+                font_size=block.font_size,
+                color=block.color,
+                bold=block.bold,
+                align=block.align,
+                single_line=block.single_line,
+                background=block.background,
+                in_table=block.in_table,
+            )
+        )
+    return result
+
+
+def _extract_document(
+    document: pymupdf.Document,
+    *,
+    page_indices: set[int] | None = None,
+) -> list[TextBlock]:
+    flags = _text_flags()
+    blocks: list[TextBlock] = []
+    for page_index, page in enumerate(document):
+        if page_indices is not None and page_index not in page_indices:
+            continue
+        try:
+            raw = page.get_text("dict", flags=flags, sort=True)
+        except TypeError:
+            raw = page.get_text("dict", flags=flags)
+        grid = _table_grid(page)
+        for block in raw.get("blocks") or []:
+            if int(block.get("type", 0)) != 0:
+                continue
+            for extracted in _blocks_from_dict(page, page_index, block, grid):
+                blocks.append(extracted)
+    return blocks
+
+
+def _table_grid(page: pymupdf.Page) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
+    """Vertical and horizontal strokes from vector drawings (table rules)."""
+
+    verts: list[tuple[float, float, float]] = []
+    horiz: list[tuple[float, float, float]] = []
+    try:
+        drawings = page.get_drawings()
+    except (RuntimeError, ValueError):
+        return verts, horiz
+    for drawing in drawings:
+        for item in drawing.get("items") or []:
+            if not item or item[0] != "l" or len(item) < 3:
+                continue
+            start, end = item[1], item[2]
+            x0, y0 = float(start.x), float(start.y)
+            x1, y1 = float(end.x), float(end.y)
+            if abs(x0 - x1) <= 0.8 and abs(y0 - y1) > 8:
+                verts.append((x0, min(y0, y1), max(y0, y1)))
+            elif abs(y0 - y1) <= 0.8 and abs(x0 - x1) > 8:
+                horiz.append((y0, min(x0, x1), max(x0, x1)))
+    return verts, horiz
+
+
+def _snap_to_cell(
+    rect: pymupdf.Rect,
+    grid: tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]],
+) -> tuple[pymupdf.Rect, bool]:
+    verts, horiz = grid
+    if not verts or not horiz:
+        return rect, False
+    cx = (rect.x0 + rect.x1) / 2
+    cy = (rect.y0 + rect.y1) / 2
+    lefts = [x for x, top, bottom in verts if x < cx - 0.6 and top - 1 <= cy <= bottom + 1]
+    rights = [x for x, top, bottom in verts if x > cx + 0.6 and top - 1 <= cy <= bottom + 1]
+    tops = [y for y, left, right in horiz if y < cy - 0.6 and left - 1 <= cx <= right + 1]
+    bottoms = [y for y, left, right in horiz if y > cy + 0.6 and left - 1 <= cx <= right + 1]
+    if not lefts or not rights or not tops or not bottoms:
+        return rect, False
+    pad = 0.9
+    snapped = pymupdf.Rect(max(lefts) + pad, max(tops) + pad, min(rights) - pad, min(bottoms) - pad)
+    if snapped.is_empty or snapped.width < 2 or snapped.height < 2:
+        return rect, False
+    return snapped, True
+
+
+def _is_column_row(lines: list[dict]) -> bool:
+    if len(lines) < 2:
+        return False
+    boxes = [pymupdf.Rect(line.get("bbox") or (0, 0, 0, 0)) for line in lines]
+    overlaps = 0
+    for left, right in zip(boxes, boxes[1:]):
+        first, second = (left, right) if left.x0 <= right.x0 else (right, left)
+        y_overlap = min(first.y1, second.y1) - max(first.y0, second.y0)
+        min_h = min(first.height, second.height)
+        if min_h > 0 and y_overlap > min_h * 0.35 and first.x1 <= second.x0 + 2:
+            overlaps += 1
+    return overlaps >= 1
+
+
+def _line_groups(lines: list[dict]) -> list[list[dict]]:
+    """Keep a table row as cells; split stacked lines that have a real gap."""
+
+    if _is_column_row(lines):
+        return [[line] for line in lines]
+    groups: list[list[dict]] = []
+    current: list[dict] = []
+    previous: pymupdf.Rect | None = None
+    for line in lines:
+        box = pymupdf.Rect(line.get("bbox") or (0, 0, 0, 0))
+        if current and previous is not None:
+            gap = box.y0 - previous.y1
+            limit = max(_LINE_GAP_SPLIT, min(previous.height, box.height, 12.0) * 0.3)
+            span_width = max(box.x1, previous.x1) - min(box.x0, previous.x0)
+            # Short previous line + another line is a new label, not a wrap.
+            separate_label = span_width > 1 and previous.width < span_width * 0.82
+            if gap > limit or separate_label:
+                groups.append(current)
+                current = []
+        current.append(line)
+        previous = box
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _blocks_from_dict(
+    page: pymupdf.Page,
+    page_index: int,
+    block: dict,
+    grid: tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]],
+) -> list[TextBlock]:
+    lines = block.get("lines") or []
+    if not lines or any(not _is_horizontal(line) for line in lines):
+        return []
+    found: list[TextBlock] = []
+    for group in _line_groups(lines):
+        cell = dict(block)
+        cell["lines"] = group
+        if len(group) == 1:
+            cell["bbox"] = group[0].get("bbox") or block.get("bbox")
+        else:
+            union = pymupdf.Rect(group[0].get("bbox") or block.get("bbox"))
+            for line in group[1:]:
+                union |= pymupdf.Rect(line.get("bbox") or union)
+            cell["bbox"] = (union.x0, union.y0, union.x1, union.y1)
+        extracted = _block_from_dict(page, page_index, cell, grid)
+        if extracted is not None:
+            found.append(extracted)
+    return found
+
+
+def _block_from_dict(
+    page: pymupdf.Page,
+    page_index: int,
+    block: dict,
+    grid: tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]] | None = None,
+) -> TextBlock | None:
+    lines = block.get("lines") or []
+    if not lines or any(not _is_horizontal(line) for line in lines):
+        return None
+
+    span_rows: list[dict] = []
+    line_info: list[tuple[str, float, pymupdf.Rect]] = []
+    for line in lines:
+        text = _line_text(line).strip()
+        line_box = pymupdf.Rect(line.get("bbox") or block.get("bbox") or (0, 0, 0, 0))
+        line_info.append((text, line_box.width, line_box))
+        span_rows.extend(line.get("spans") or [])
+
+    block_box = pymupdf.Rect(block.get("bbox") or (0, 0, 0, 0)) & page.rect
+    in_table = False
+    if grid is not None:
+        snapped, in_table = _snap_to_cell(block_box, grid)
+        block_box = snapped & page.rect
+    if block_box.is_empty or block_box.width < 2 or block_box.height < 2:
+        return None
+
+    text = _assemble_lines(
+        [(item_text, width) for item_text, width, _box in line_info],
+        block_box.width,
+    )
+    if not text:
+        return None
+
+    font_size = _dominant_size(span_rows)
+    color = _dominant_color(span_rows)
+    nonempty_boxes = [box for item_text, _width, box in line_info if item_text]
+    return TextBlock(
+        page_index=page_index,
+        bbox=(block_box.x0, block_box.y0, block_box.x1, block_box.y1),
+        text=text,
+        font_size=font_size,
+        color=color,
+        bold=_is_bold(span_rows),
+        align=_detect_align(block_box, nonempty_boxes),
+        single_line=len(nonempty_boxes) == 1,
+        background=_sample_background(page, block_box, color),
+        in_table=in_table,
+    )
+
+
+def _is_horizontal(line: dict) -> bool:
+    if int(line.get("wmode") or 0) == 1:
+        return False
+    direction = line.get("dir") or (1.0, 0.0)
+    try:
+        dx = float(direction[0])
+        dy = float(direction[1])
+    except (TypeError, IndexError, ValueError):
+        return True
+    return abs(dx) >= 0.95 and abs(dy) <= 0.2
+
+
+def _line_text(line: dict) -> str:
+    parts: list[str] = []
+    previous_x1: float | None = None
+    for span in line.get("spans") or []:
+        text = str(span.get("text") or "")
+        if not text:
+            continue
+        bbox = span.get("bbox") or (0, 0, 0, 0)
+        x0 = float(bbox[0])
+        if (
+            previous_x1 is not None
+            and parts
+            and not parts[-1].endswith((" ", "\u00a0"))
+            and not text.startswith((" ", "\u00a0"))
+            and x0 - previous_x1 > float(span.get("size") or 10) * 0.25
+        ):
+            parts.append(" ")
+        parts.append(text)
+        previous_x1 = float(bbox[2])
+    return "".join(parts)
+
+
+def _assemble_lines(lines: list[tuple[str, float]], block_width: float) -> str:
+    result = ""
+    previous_width = 0.0
+    paragraph_break = False
+    for text, width in lines:
+        if not text:
+            if result:
+                paragraph_break = True
+            continue
+        if not result:
+            result = text
+            previous_width = width
+            paragraph_break = False
+            continue
+        if paragraph_break:
+            result = f"{result}\n{text}"
+            previous_width = width
+            paragraph_break = False
+            continue
+        if result.endswith("-"):
+            result = result[:-1] + text if text[:1].islower() else result + text
+            previous_width = width
+            continue
+        short_line = block_width > 0 and previous_width < block_width * 0.75
+        starts_item = _NEW_ITEM_RE.match(text) is not None
+        if result[-1:] in ".!?:;" or starts_item or (short_line and text[:1].isupper()):
+            result = f"{result}\n{text}"
+        else:
+            result = f"{result} {text}"
+        previous_width = width
+    return result.strip()
+
+
+def _dominant_size(spans: list[dict]) -> float:
+    total = 0.0
+    weight = 0
+    for span in spans:
+        text = str(span.get("text") or "")
+        count = max(len(text), 1)
+        size = float(span.get("size") or 0)
+        if size <= 0:
+            continue
+        total += size * count
+        weight += count
+    if weight == 0:
+        return 11.0
+    return total / weight
+
+
+def _dominant_color(spans: list[dict]) -> tuple[float, float, float]:
+    counts: Counter[int] = Counter()
+    for span in spans:
+        count = max(len(str(span.get("text") or "")), 1)
+        counts[int(span.get("color") or 0)] += count
+    if not counts:
+        return (0.0, 0.0, 0.0)
+    value = counts.most_common(1)[0][0]
+    return (
+        ((value >> 16) & 255) / 255,
+        ((value >> 8) & 255) / 255,
+        (value & 255) / 255,
+    )
+
+
+def _is_bold(spans: list[dict]) -> bool:
+    bold = 0
+    total = 0
+    for span in spans:
+        count = max(len(str(span.get("text") or "")), 1)
+        total += count
+        if int(span.get("flags") or 0) & 16:
+            bold += count
+    return total > 0 and bold * 2 >= total
+
+
+def _detect_align(block_box: pymupdf.Rect, line_boxes: list[pymupdf.Rect]) -> int:
+    width = block_box.width
+    if width <= 1 or not line_boxes:
+        return _ALIGN_LEFT
+    gaps = []
+    for box in line_boxes:
+        left = box.x0 - block_box.x0
+        right = block_box.x1 - box.x1
+        gaps.append((left + right, left, right))
+    _unused, left, right = min(gaps, key=lambda item: item[0])
+    if left > width * 0.15 and abs(left - right) <= max(4.0, width * 0.12):
+        return _ALIGN_CENTER
+    if left > right + max(6.0, width * 0.12) and left > width * 0.2:
+        return _ALIGN_RIGHT
+    return _ALIGN_LEFT
+
+
+def _sample_background(
+    page: pymupdf.Page,
+    rect: pymupdf.Rect,
+    text_color: tuple[float, float, float],
+) -> tuple[float, float, float] | None:
+    clip = pymupdf.Rect(rect) & page.rect
+    if clip.width < 2 or clip.height < 2:
+        return None
+    try:
+        pixmap = page.get_pixmap(clip=clip, alpha=False)
+    except (RuntimeError, ValueError):
+        return None
+    width, height = pixmap.width, pixmap.height
+    if width < 2 or height < 2:
+        return None
+
+    x0 = min(width - 1, max(0, int(width * 0.15)))
+    x1 = max(x0 + 1, min(width, int(width * 0.85)))
+    y0 = min(height - 1, max(0, int(height * 0.15)))
+    y1 = max(y0 + 1, min(height, int(height * 0.85)))
+    samples: list[tuple[int, int, int]] = []
+    for x in range(x0, x1):
+        samples.append(_quantize(_pixel_rgb(pixmap, x, y0)))
+        samples.append(_quantize(_pixel_rgb(pixmap, x, y1 - 1)))
+    for y in range(y0, y1):
+        samples.append(_quantize(_pixel_rgb(pixmap, x0, y)))
+        samples.append(_quantize(_pixel_rgb(pixmap, x1 - 1, y)))
+    if not samples:
+        return None
+
+    text_quantized = _quantize(tuple(int(channel * 255) for channel in text_color))
+    ranked = Counter(samples).most_common()
+    if len(ranked) > 8:
+        return None
+    for color, _count in ranked:
+        if sum(abs(a - b) for a, b in zip(color, text_quantized)) >= 48:
+            return tuple(channel / 255 for channel in color)
+    return None
+
+
+def _pixel_rgb(pixmap: pymupdf.Pixmap, x: int, y: int) -> tuple[int, int, int]:
+    pixel = pixmap.pixel(x, y)
+    if len(pixel) == 1:
+        value = int(pixel[0])
+        return (value, value, value)
+    return (int(pixel[0]), int(pixel[1]), int(pixel[2]))
+
+
+def _quantize(color: tuple[int, int, int]) -> tuple[int, int, int]:
+    return tuple((channel // 16) * 16 for channel in color)
+
+
+def _needs_translation(text: str) -> bool:
+    stripped = text.strip()
+    if not any(char.isalpha() for char in stripped):
+        return False
+    if _URL_RE.fullmatch(stripped) or _EMAIL_RE.fullmatch(stripped):
+        return False
+    return True
+
+
+def _equivalent(left: str, right: str) -> bool:
+    def normalize(value: str) -> str:
+        return " ".join(unicodedata.normalize("NFC", value).split())
+
+    return normalize(left) == normalize(right)
+
+
+def _has_cjk(text: str) -> bool:
+    return any(
+        "\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text
+    )
+
+
+def _has_cyrillic(text: str) -> bool:
+    return any("\u0400" <= char <= "\u04ff" for char in text)
+
+
+def _echoed_source(source: dict[str, str], translated: dict[str, str]) -> bool:
+    """True when a CJK page came back without a Cyrillic translation."""
+
+    comparable = 0
+    echoed = 0
+    for key, original in source.items():
+        if not _has_cjk(original):
+            continue
+        comparable += 1
+        candidate = translated.get(key, "")
+        if not _has_cyrillic(candidate):
+            echoed += 1
+    return comparable >= 3 and echoed / comparable >= 0.7
+
+
+def _keep_marker(source: str, translated: str) -> str:
+    match = _MARKER_RE.match(source)
+    if not match:
+        return translated
+    marker = match.group(1)
+    token = marker.strip()
+    if translated.lstrip().startswith(token):
+        return translated
+    body = _MARKER_RE.sub("", translated, count=1).lstrip()
+    return f"{marker}{body}"
+
+
+def _nbsp_thousands(text: str) -> str:
+    """Keep thousand groups like 5 686.40 on one line."""
+
+    def _replace(match: re.Match[str]) -> str:
+        number = match.group(1).replace(" ", "\u00A0").replace("\u202F", "\u00A0").replace("\u2009", "\u00A0")
+        fraction = match.group(2) or ""
+        return number + fraction
+
+    return _THOUSANDS_RE.sub(_replace, text)
+
+
+def _sanitize_pdf_text(text: str, font: pymupdf.Font | None = None) -> str:
+    """Replace rare symbols the face lacks. ≤ and × stay when the font has them."""
+
+    for source, target in _GLYPH_REPLACEMENTS.items():
+        if source in text:
+            text = text.replace(source, target)
+    text = _nbsp_thousands(text)
+    if font is None:
+        return text
+    pieces: list[str] = []
+    for char in text:
+        code = ord(char)
+        if char in "\n\t\u00A0" or code < 32:
+            pieces.append(char)
+            continue
+        try:
+            present = bool(font.has_glyph(code))
+        except (AttributeError, TypeError, ValueError):
+            present = True
+        if present:
+            pieces.append(char)
+            continue
+        pieces.append(_GLYPH_FALLBACKS.get(char, _GLYPH_REPLACEMENTS.get(char, " ")))
+    return "".join(pieces)
+
+
+def _drop_parallel_latin(source: str, translated: str) -> str:
+    """Drop an all-caps English title repeated next to its translation.
+
+    Bilingual lines look like «商业发票  COMMERCIAL INVOICE». The model often
+    translates the Chinese and keeps the English. The English is the same phrase.
+    """
+
+    if not _has_cjk(source):
+        return translated
+    phrases: list[str] = []
+    for match in _LATIN_TITLE_RE.finditer(source.replace("\u00a0", " ")):
+        phrase = " ".join(match.group(0).split())
+        if len(phrase) >= 8 and phrase not in phrases:
+            phrases.append(phrase)
+    if not phrases:
+        return translated
+    result = translated.replace("\u00a0", " ")
+    for phrase in phrases:
+        pattern = re.compile(re.escape(phrase).replace(r"\ ", r"\s+"))
+        result = pattern.sub(" ", result)
+    result = re.sub(r"[ \t]{2,}", " ", result).strip()
+    if not result or not any(char.isalpha() for char in result):
+        return translated
+    if _has_cyrillic(translated) and not _has_cyrillic(result):
+        return translated
+    return result
+
+
+def _bind_tokens(text: str) -> str:
+    """Keep a short tail on the same line as the word it belongs to."""
+
+    nbsp = "\u00a0"
+    text = re.sub(r"(\d)\s+(г\.)", rf"\1{nbsp}\2", text)
+    text = re.sub(r"(Co\.,)\s+(Ltd\.)", rf"\1{nbsp}\2", text)
+    text = re.sub(r"(\d)\s+(шт\.)", rf"\1{nbsp}\2", text)
+    return text
+
+
+def _include_source_font_runs(
+    blocks: list[TextBlock],
+    jobs: list[tuple[TextBlock, str]],
+    fonts: _FontAssets,
+) -> list[tuple[TextBlock, str]]:
+    """Redraw digits and codes on a translated page in the same face as the translation.
+
+    Row numbers and prices have no letters, so they never go to the model.
+    Leaving them in the source CJK face makes one table row look like two fonts.
+    """
+
+    replaced = {id(block) for block, _text in jobs}
+    pages = {block.page_index for block, _text in jobs}
+    merged = list(jobs)
+    for block in blocks:
+        if block.page_index not in pages or id(block) in replaced:
+            continue
+        if not block.text.strip():
+            continue
+        font = fonts.bold if block.bold else fonts.regular
+        prepared = _bind_tokens(_sanitize_pdf_text(block.text, font))
+        if prepared != _bind_tokens(block.text) and _has_cjk(block.text):
+            # The face has no glyphs for this run. Leave the source font in place.
+            continue
+        merged.append((block, prepared))
+    return merged
+
+
+def _translated_jobs(
+    blocks: list[TextBlock],
+    *,
+    source_lang: str,
+    target_lang: str,
+    api_key: str,
+    base_url: str,
+    model: str,
+    profile: str = "general",
+) -> tuple[list[tuple[TextBlock, str]], dict[int, str]]:
+    selected = [block for block in blocks if _needs_translation(block.text)]
+    translations: dict[int, str] = {id(block): block.text for block in blocks}
+    if not selected:
+        return [], translations
+    by_page: dict[int, list[TextBlock]] = defaultdict(list)
+    for block in selected:
+        by_page[block.page_index].append(block)
+    logger.info(
+        "Фрагментов к переводу: %s, страниц: %s (один запрос на страницу)",
+        len(selected),
+        len(by_page),
+    )
+    translator = _Translator(api_key=api_key, base_url=base_url, model=model)
+    jobs: list[tuple[TextBlock, str]] = []
+    try:
+        for page_index in sorted(by_page):
+            page_blocks = by_page[page_index]
+            mapping = {str(index): block.text for index, block in enumerate(page_blocks)}
+            translated_map = translator.translate_page(
+                mapping,
+                page_number=page_index + 1,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                profile=profile,
+            )
+            if target_lang.lower() == "ru" and _echoed_source(mapping, translated_map):
+                logger.warning(
+                    "Модель вернула страницу %s без перевода, повторяю запрос",
+                    page_index + 1,
+                )
+                translated_map = translator.translate_page(
+                    mapping,
+                    page_number=page_index + 1,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    profile=profile,
+                )
+            for index, block in enumerate(page_blocks):
+                candidate = translated_map.get(str(index), "")
+                if not candidate.strip():
+                    logger.warning(
+                        "Пустой перевод на странице %s, исходный текст оставлен",
+                        block.page_index + 1,
+                    )
+                    continue
+                prepared = _drop_parallel_latin(
+                    block.text,
+                    _sanitize_pdf_text(_keep_marker(block.text, candidate)),
+                )
+                translations[id(block)] = prepared
+                if _equivalent(block.text, prepared):
+                    continue
+                jobs.append((block, prepared))
+    finally:
+        translator.close()
+    return jobs, translations
+
+
+class _Translator:
+    def __init__(self, *, api_key: str, base_url: str, model: str) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._url = _completions_url(base_url)
+        self._client = httpx.Client(timeout=httpx.Timeout(120.0, connect=20.0))
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+
+    def close(self) -> None:
+        if self.prompt_tokens or self.completion_tokens:
+            logger.info(
+                "Токены документа: prompt_tokens=%s completion_tokens=%s total=%s",
+                self.prompt_tokens,
+                self.completion_tokens,
+                self.prompt_tokens + self.completion_tokens,
+            )
+        self._client.close()
+
+    def translate_page(
+        self,
+        fragments: dict[str, str],
+        *,
+        page_number: int,
+        source_lang: str,
+        target_lang: str,
+        profile: str = "general",
+    ) -> dict[str, str]:
+        logger.info("Перевод страницы %s (%s фрагментов, 1 запрос)", page_number, len(fragments))
+        before_prompt, before_completion = self.prompt_tokens, self.completion_tokens
+        translated = self._translate_group(
+            fragments,
+            page_number=page_number,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            profile=profile,
+        )
+        logger.info(
+            "Токены страницы %s: prompt_tokens=%s completion_tokens=%s total=%s",
+            page_number,
+            self.prompt_tokens - before_prompt,
+            self.completion_tokens - before_completion,
+            (self.prompt_tokens - before_prompt) + (self.completion_tokens - before_completion),
+        )
+        return translated
+
+    def _translate_group(
+        self,
+        fragments: dict[str, str],
+        *,
+        page_number: int,
+        source_lang: str,
+        target_lang: str,
+        profile: str = "general",
+    ) -> dict[str, str]:
+        try:
+            return self._translate_once(
+                fragments,
+                page_number=page_number,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                profile=profile,
+            )
+        except _ParseError as exc:
+            keys = list(fragments)
+            if len(keys) == 1:
+                raise PdfEngineError(f"Не удалось перевести текстовый блок ({exc}).") from exc
+            middle = max(1, len(keys) // 2)
+            logger.warning(
+                "Страницу %s делю на два запроса (%s + %s): %s",
+                page_number,
+                middle,
+                len(keys) - middle,
+                exc,
+            )
+            left = {key: fragments[key] for key in keys[:middle]}
+            right = {key: fragments[key] for key in keys[middle:]}
+            merged = self._translate_group(
+                left,
+                page_number=page_number,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                profile=profile,
+            )
+            merged.update(
+                self._translate_group(
+                    right,
+                    page_number=page_number,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    profile=profile,
+                )
+            )
+            return merged
+
+    def _translate_once(
+        self,
+        fragments: dict[str, str],
+        *,
+        page_number: int,
+        source_lang: str,
+        target_lang: str,
+        profile: str = "general",
+    ) -> dict[str, str]:
+        payload = _chat_payload(
+            fragments,
+            model=self._model,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            profile=profile,
+        )
+        data = self._post_json(payload)
+        prompt_tokens, completion_tokens = _usage_counts(data)
+        self.prompt_tokens += prompt_tokens
+        self.completion_tokens += completion_tokens
+        logger.info(
+            "Токены запроса (страница %s, %s ключей): prompt_tokens=%s completion_tokens=%s",
+            page_number,
+            len(fragments),
+            prompt_tokens,
+            completion_tokens,
+        )
+        content = _message_text(data)
+        parsed = _load_json_content(content)
+        return _coerce_id_map(parsed, list(fragments))
+
+    def _post_json(self, payload: dict) -> dict:
+        current = payload
+        last_error: PdfEngineError | None = None
+        for drop in (
+            (),
+            ("reasoning_effort", "reasoning", "enable_thinking", "thinking", "chat_template_kwargs"),
+            ("max_completion_tokens",),
+            ("response_format",),
+        ):
+            if drop:
+                current = dict(current)
+                for key in drop:
+                    current.pop(key, None)
+            try:
+                return self._post(current)
+            except PdfEngineError as exc:
+                if " 400" not in f" {exc}":
+                    raise
+                last_error = exc
+        raise last_error or PdfEngineError("API вернуло 400.")
+
+    def _post(self, payload: dict) -> dict:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = self._client.post(self._url, content=body, headers=headers)
+            except httpx.TransportError as exc:
+                last_error = exc
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            if response.status_code in {429, 500, 502, 503, 504}:
+                last_error = PdfEngineError(f"API временно недоступен ({response.status_code}).")
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            if response.status_code in {401, 403}:
+                raise PdfEngineError(
+                    "API отклонил ключ. Проверьте OPENAI_API_KEY и OPENAI_BASE_URL в .env."
+                )
+            if response.status_code >= 400:
+                detail = " ".join(response.text.split())[:400]
+                raise PdfEngineError(f"API вернуло {response.status_code}: {detail}")
+            try:
+                return response.json()
+            except json.JSONDecodeError as exc:
+                raise PdfEngineError("API вернуло не-JSON ответ.") from exc
+        raise PdfEngineError("Не удалось получить ответ от API перевода.") from last_error
+
+
+def _usage_counts(data: dict) -> tuple[int, int]:
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return 0, 0
+    prompt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+    completion = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+    details = usage.get("completion_tokens_details") or usage.get("output_tokens_details") or {}
+    reasoning = 0
+    if isinstance(details, dict):
+        reasoning = int(details.get("reasoning_tokens") or 0)
+        if reasoning:
+            logger.info("reasoning_tokens=%s", reasoning)
+    try:
+        return int(prompt), int(completion)
+    except (TypeError, ValueError):
+        return 0, 0
+
+
+def _completions_url(base_url: str) -> str:
+    base = base_url.strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return f"{base}/chat/completions"
+
+
+def _language_name(code: str) -> str:
+    return _LANGUAGE_NAMES.get(code.lower(), code)
+
+
+def _chat_payload(
+    fragments: dict[str, str],
+    *,
+    model: str,
+    source_lang: str,
+    target_lang: str,
+    profile: str = "general",
+) -> dict:
+    target = _language_name(target_lang)
+    hint = _PROFILE_HINTS.get(profile, "") or _PROFILE_HINTS["general"]
+    if source_lang.lower() == "auto":
+        system = (
+            f"Translate each JSON value to {target}. Reply with the same JSON object and keys. "
+            "Write only in the target script. Transliterate company names, personal names and street names; "
+            "do not invent another street and do not leave those names in English when the target is not English. "
+            "If a line repeats the same phrase in a second language, output the target text once. "
+            "Keep the translation compact, close to the source length, especially headings. "
+            f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
+        )
+    else:
+        system = (
+            f"Translate each JSON value from {_language_name(source_lang)} to {target}. "
+            "Reply with the same JSON object and keys. "
+            "Write only in the target script. Transliterate company names, personal names and street names; "
+            "do not invent another street and do not leave those names in English when the target is not English. "
+            "If a line repeats the same phrase in a second language, output the target text once. "
+            "Keep the translation compact, close to the source length, especially headings. "
+            f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
+        )
+    user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
+    estimated = min(8192, max(1024, sum(len(text) for text in fragments.values()) * 2 + 256))
+    return {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": estimated,
+        "max_completion_tokens": estimated,
+        "reasoning_effort": "none",
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+
+
+def _message_text(data: dict) -> str:
+    try:
+        choice = data["choices"][0]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise _ParseError("в ответе нет choices") from exc
+    message = choice.get("message") or {}
+    content = message.get("content")
+    if not content:
+        content = message.get("reasoning_content") or data.get("output_text")
+    if isinstance(content, list):
+        pieces: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                pieces.append(part)
+            elif isinstance(part, dict):
+                pieces.append(str(part.get("text") or part.get("content") or ""))
+        content = "".join(pieces)
+    if not isinstance(content, str) or not content.strip():
+        if choice.get("finish_reason") == "length":
+            raise _ParseError("ответ обрезан по длине")
+        raise _ParseError("пустой ответ модели")
+    return content
+
+
+def _load_json_content(content: str) -> object:
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    object_at = text.find("{")
+    array_at = text.find("[")
+    if object_at == -1 and array_at == -1:
+        raise _ParseError("в ответе нет JSON")
+    if array_at != -1 and (object_at == -1 or array_at < object_at):
+        start, end = array_at, text.rfind("]")
+    else:
+        start, end = object_at, text.rfind("}")
+    if end <= start:
+        raise _ParseError("в ответе нет JSON")
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise _ParseError("не удалось разобрать JSON") from exc
+
+
+def _unwrap_translation_object(payload: object) -> object:
+    if not isinstance(payload, dict):
+        return payload
+    for key in ("translations", "fragments", "items", "result", "texts"):
+        nested = payload.get(key)
+        if isinstance(nested, (dict, list)):
+            return nested
+    return payload
+
+
+def _value_as_text(item: object) -> str:
+    if item is None:
+        return ""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        for key in ("text", "translation", "value"):
+            if isinstance(item.get(key), str):
+                return item[key]
+    return str(item)
+
+
+def _coerce_id_map(payload: object, expected_ids: list[str]) -> dict[str, str]:
+    data = _unwrap_translation_object(payload)
+    if isinstance(data, list):
+        if len(data) != len(expected_ids):
+            raise _ParseError(f"длина {len(data)} != {len(expected_ids)}")
+        return {key: _value_as_text(item) for key, item in zip(expected_ids, data)}
+    if not isinstance(data, dict):
+        raise _ParseError("ожидался JSON-объект {id: текст}")
+    missing = [key for key in expected_ids if key not in data and str(key) not in data]
+    if missing:
+        raise _ParseError(f"нет ключей {missing[:8]}")
+    result: dict[str, str] = {}
+    for key in expected_ids:
+        item = data[key] if key in data else data[str(key)]
+        result[key] = _value_as_text(item)
+    return result
+
+
+def _load_fonts(
+    font_path: str | Path | None,
+    bold_font_path: str | Path | None,
+) -> _FontAssets:
+    regular = _explicit_font(font_path, "PDF_FONT_PATH") or _discover_font(_REGULAR_CANDIDATES)
+    if regular is None:
+        raise PdfEngineError(
+            "Не найден TTF с кириллицей. Укажите PDF_FONT_PATH, например C:\\Windows\\Fonts\\arial.ttf."
+        )
+    bold = _explicit_font(bold_font_path, "PDF_FONT_BOLD_PATH") or _discover_font(_BOLD_CANDIDATES)
+    if bold is None:
+        bold = regular
+    regular_font = pymupdf.Font(fontfile=str(regular))
+    bold_font = regular_font if bold == regular else pymupdf.Font(fontfile=str(bold))
+    same_file = bold.resolve() == regular.resolve()
+    return _FontAssets(
+        regular_path=regular,
+        bold_path=bold,
+        regular_name="CyrR",
+        bold_name="CyrR" if same_file else "CyrB",
+        regular=regular_font,
+        bold=bold_font,
+    )
+
+
+def _explicit_font(value: str | Path | None, env_name: str) -> Path | None:
+    raw = str(value) if value else os.getenv(env_name, "")
+    raw = raw.strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        path = _PROJECT_ROOT / path
+    if not path.is_file():
+        raise PdfEngineError(f"{env_name} не найден: {raw}")
+    return path
+
+
+def _discover_font(candidates: tuple[Path, ...]) -> Path | None:
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _windows_font(*names: str) -> tuple[Path, ...]:
+    windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+    folder = windir / "Fonts"
+    return tuple(folder / name for name in names)
+
+
+_REGULAR_CANDIDATES = (
+    *_windows_font("arial.ttf", "segoeui.ttf", "calibri.ttf", "arialuni.ttf"),
+    _PROJECT_ROOT / "backend" / "fonts" / "DejaVuSans.ttf",
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+    Path("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"),
+    Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+    Path("/Library/Fonts/Arial.ttf"),
+)
+_BOLD_CANDIDATES = (
+    *_windows_font("arialbd.ttf", "segoeuib.ttf", "calibrib.ttf"),
+    _PROJECT_ROOT / "backend" / "fonts" / "DejaVuSans-Bold.ttf",
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    Path("/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"),
+    Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+    Path("/Library/Fonts/Arial Bold.ttf"),
+)
+
+
+def _render(
+    document: pymupdf.Document,
+    jobs: list[tuple[TextBlock, str]],
+    fonts: _FontAssets,
+    *,
+    exact_size: bool = False,
+) -> None:
+    by_page: dict[int, list[tuple[TextBlock, str]]] = defaultdict(list)
+    for block, text in jobs:
+        by_page[block.page_index].append((block, text))
+    for page_index, page_jobs in by_page.items():
+        _replace_page_text(document[page_index], page_jobs, fonts, exact_size=exact_size)
+
+
+def _plain_paper(block: TextBlock) -> bool:
+    """White paper can grow downward. Light text on a colored bar cannot."""
+
+    if all(channel >= 0.82 for channel in block.color):
+        return False
+    background = block.background
+    if background is None:
+        return True
+    return all(channel >= 0.9 for channel in background)
+
+
+def _column_groups(blocks: list[TextBlock]) -> list[list[TextBlock]]:
+    """Stack body lines that share a column, a face and a size."""
+
+    items = [block for block in blocks if not block.in_table]
+    items.sort(key=lambda block: (block.bbox[1], block.bbox[0]))
+    groups: list[list[TextBlock]] = []
+    for block in items:
+        attached = False
+        for group in groups:
+            previous = group[-1]
+            same_column = abs(block.bbox[0] - previous.bbox[0]) <= 8
+            gap = block.bbox[1] - previous.bbox[3]
+            same_style = previous.bold == block.bold and abs(previous.font_size - block.font_size) <= 1.25
+            if same_column and same_style and -1 <= gap <= max(16.0, previous.font_size * 1.4):
+                group.append(block)
+                attached = True
+                break
+        if not attached:
+            groups.append([block])
+    return groups
+
+
+def _right_edge(page: pymupdf.Page, group: list[TextBlock], blocks: list[TextBlock]) -> float:
+    column_right = max(block.bbox[2] for block in group)
+    edge = page.rect.x1 - 28
+    y0 = min(block.bbox[1] for block in group)
+    members = {id(block) for block in group}
+    for other in blocks:
+        if id(other) in members:
+            continue
+        ox0, oy0, _ox1, oy1 = other.bbox
+        if ox0 < column_right - 2 or oy1 < y0 + 1:
+            continue
+        edge = min(edge, ox0 - 8)
+    return max(edge, column_right)
+
+
+def _bottom_edge(
+    page: pymupdf.Page,
+    group: list[TextBlock],
+    blocks: list[TextBlock],
+    right_edge: float,
+) -> float:
+    column_left = min(block.bbox[0] for block in group)
+    y_start = max(block.bbox[3] for block in group)
+    edge = page.rect.y1 - 28
+    members = {id(block) for block in group}
+    for other in blocks:
+        if id(other) in members:
+            continue
+        ox0, oy0, ox1, _oy1 = other.bbox
+        if oy0 < y_start - 1:
+            continue
+        if ox1 < column_left + 4 or ox0 > right_edge - 4:
+            continue
+        edge = min(edge, oy0 - 6)
+    return edge
+
+
+def _inner_width(x0: float, x1: float) -> float:
+    return max(2.0, x1 - x0 - 2.4)
+
+
+def _stack_height(
+    entries: list[tuple[TextBlock, str, pymupdf.Font]],
+    size: float,
+    right: float,
+) -> float:
+    total = 0.0
+    gap = max(2.0, size * 0.35)
+    for index, (block, text, font) in enumerate(entries):
+        width = _inner_width(block.bbox[0], right)
+        lines = _layout_lines(text, font, size, width)
+        total += _block_height(font, size, len(lines)) + 2.0
+        if index:
+            total += gap
+    return total
+
+
+def _place_column(
+    page: pymupdf.Page,
+    group: list[TextBlock],
+    texts: dict[int, str],
+    fonts: _FontAssets,
+    blocks: list[TextBlock],
+) -> list[tuple[TextBlock, str]]:
+    """Give a column one face size and the free width beside it.
+
+    Source bboxes hug the original glyphs. Russian is wider, so each line used
+    to shrink on its own and a list ended up in several sizes. Wrapped tails
+    were clipped because the box was one line tall.
+    """
+
+    entries: list[tuple[TextBlock, str, pymupdf.Font]] = []
+    for block in group:
+        font = fonts.bold if block.bold else fonts.regular
+        text = _bind_tokens(_sanitize_pdf_text(texts[id(block)], font))
+        entries.append((block, text, font))
+    right = _right_edge(page, group, blocks)
+    source_size = min(block.font_size for block in group)
+    can_reflow = all(_plain_paper(block) for block in group)
+
+    def fits_own_box(size: float) -> bool:
+        for block, text, font in entries:
+            width = _inner_width(block.bbox[0], right)
+            height = block.bbox[3] - block.bbox[1] - 0.6
+            lines = _layout_lines(text, font, size, width)
+            if _block_height(font, size, len(lines)) > height + 0.4:
+                return False
+        return True
+
+    reflow = can_reflow and not fits_own_box(source_size)
+    size = source_size
+    if reflow:
+        y0 = min(block.bbox[1] for block in group)
+        bottom = _bottom_edge(page, group, blocks, right)
+        available = max(8.0, bottom - y0)
+        if _stack_height(entries, source_size, right) > available:
+            low, high = _MIN_FONT_SIZE, source_size
+            size = _MIN_FONT_SIZE
+            for _ in range(12):
+                mid = (low + high) / 2
+                if _stack_height(entries, mid, right) <= available:
+                    size = mid
+                    low = mid
+                else:
+                    high = mid
+
+    placed: list[tuple[TextBlock, str]] = []
+    cursor = min(block.bbox[1] for block in group)
+    gap = max(2.0, size * 0.35)
+    for block, text, font in entries:
+        paint = block.bbox
+        width = _inner_width(block.bbox[0], right)
+        if reflow:
+            lines = _layout_lines(text, font, size, width)
+            height = _block_height(font, size, len(lines)) + 2.0
+            draw = (block.bbox[0], cursor, right, cursor + height)
+            cursor += height + gap
+            single_line = len(lines) == 1
+            font_size = size
+        else:
+            draw = (block.bbox[0], block.bbox[1], right, block.bbox[3])
+            font_size = block.font_size
+            lines = _layout_lines(text, font, font_size, width)
+            single_line = len(lines) == 1
+        placed.append(
+            (
+                replace(
+                    block,
+                    bbox=draw,
+                    paint_bbox=paint,
+                    font_size=font_size,
+                    single_line=single_line,
+                ),
+                text,
+            )
+        )
+    if reflow and len(group) > 1:
+        logger.info("Колонка из %s строк, общий кегль %.1f", len(group), size)
+    return placed
+
+
+def _place_page_jobs(
+    page: pymupdf.Page,
+    jobs: list[tuple[TextBlock, str]],
+    fonts: _FontAssets,
+) -> list[tuple[TextBlock, str]]:
+    blocks = [block for block, _text in jobs]
+    texts = {id(block): text for block, text in jobs}
+    grouped: set[int] = set()
+    placed: list[tuple[TextBlock, str]] = []
+    for group in _column_groups(blocks):
+        grouped.update(id(block) for block in group)
+        placed.extend(_place_column(page, group, texts, fonts, blocks))
+    for block, text in jobs:
+        if id(block) in grouped:
+            continue
+        font = fonts.bold if block.bold else fonts.regular
+        placed.append((block, _bind_tokens(_sanitize_pdf_text(text, font))))
+    return placed
+
+
+def _replace_page_text(
+    page: pymupdf.Page,
+    jobs: list[tuple[TextBlock, str]],
+    fonts: _FontAssets,
+    *,
+    exact_size: bool = False,
+) -> None:
+    try:
+        page.clean_contents()
+    except (RuntimeError, ValueError):
+        logger.debug("clean_contents пропущен", exc_info=True)
+
+    if not exact_size:
+        jobs = _place_page_jobs(page, jobs, fonts)
+
+    rects: list[pymupdf.Rect] = []
+    for block, _text in jobs:
+        source = replace(block, bbox=block.paint_bbox) if block.paint_bbox else block
+        rect = _expanded_rect(source, page)
+        if rect is not None:
+            rects.append(rect)
+    _redact_text(page, rects)
+    for block, _text in jobs:
+        _paint_background(page, block)
+    _register_fonts(page, fonts)
+    for block, text in jobs:
+        _draw_block(page, block, text, fonts, exact_size=exact_size, paint=False)
+
+
+def _expanded_rect(block: TextBlock, page: pymupdf.Page) -> pymupdf.Rect | None:
+    rect = pymupdf.Rect(block.bbox)
+    rect.x0 -= 0.25
+    rect.y0 -= 0.25
+    rect.x1 += 0.25
+    rect.y1 += 0.25
+    rect &= page.rect
+    if rect.is_empty or rect.width < 1 or rect.height < 1:
+        return None
+    return rect
+
+
+def _redact_text(page: pymupdf.Page, rects: list[pymupdf.Rect]) -> None:
+    """Remove glyphs only. fill=False keeps the cell transparent.
+
+    Replacement text is drawn later with a Unicode font. Base-14 fonts used by
+    redaction annotations have no Cyrillic. Default apply_redactions also
+    punches images and deletes table strokes, so both are set to NONE.
+    """
+
+    for rect in rects:
+        page.add_redact_annot(rect, text=None, fill=False, cross_out=False)
+    kwargs = {
+        "images": int(getattr(pymupdf, "PDF_REDACT_IMAGE_NONE", 0)),
+        "graphics": int(getattr(pymupdf, "PDF_REDACT_LINE_ART_NONE", 0)),
+        "text": int(getattr(pymupdf, "PDF_REDACT_TEXT_REMOVE", 0)),
+    }
+    try:
+        page.apply_redactions(**kwargs)
+    except TypeError:
+        page.apply_redactions(images=kwargs["images"])
+
+
+def _register_fonts(page: pymupdf.Page, fonts: _FontAssets) -> None:
+    page.insert_font(fontname=fonts.regular_name, fontfile=str(fonts.regular_path))
+    if fonts.bold_name != fonts.regular_name:
+        page.insert_font(fontname=fonts.bold_name, fontfile=str(fonts.bold_path))
+
+
+def _draw_block(
+    page: pymupdf.Page,
+    block: TextBlock,
+    text: str,
+    fonts: _FontAssets,
+    *,
+    exact_size: bool = False,
+    paint: bool = True,
+) -> None:
+    font = fonts.bold if block.bold else fonts.regular
+    fontname = fonts.bold_name if block.bold else fonts.regular_name
+    rect = pymupdf.Rect(block.bbox) & page.rect
+    if rect.is_empty:
+        return
+    if paint:
+        _paint_background(page, block)
+    pad_left = 1.2 if rect.width > 8 else 0.0
+    pad_right = _TABLE_PAD_RIGHT if block.in_table and rect.width > 12 else (1.2 if rect.width > 8 else 0.0)
+    pad_y = 0.3 if rect.height > 6 else 0.0
+    inner = pymupdf.Rect(rect.x0 + pad_left, rect.y0 + pad_y, rect.x1 - pad_right, rect.y1 - pad_y)
+    if inner.width < 2 or inner.height < 2:
+        inner = rect
+
+    text = _bind_tokens(_sanitize_pdf_text(text, font))
+    max_size = block.font_size if block.font_size > 0 else 11.0
+    if exact_size:
+        size = max_size
+        lines = _layout_lines(text, font, size, inner.width)
+    else:
+        floor = _MIN_FONT_SIZE if inner.height >= _MIN_FONT_SIZE else max(2.0, inner.height * 0.75)
+        min_size = min(floor, max_size)
+        size, lines = _fit_text(text, font, inner.width, inner.height, max_size, min_size)
+    step = _line_step(font, size)
+    visual = _block_height(font, size, len(lines))
+    if block.single_line and visual < inner.height:
+        top = inner.y0 + (inner.height - visual) / 2
+    else:
+        top = inner.y0
+    baseline = top + _ascender(font) * size
+    limit = inner.y1 + _descender(font) * size
+    for line in lines:
+        if baseline > limit + 0.6:
+            logger.warning("Текст обрезан в блоке на странице %s", block.page_index + 1)
+            break
+        if line:
+            width = font.text_length(line, size)
+            if block.align == _ALIGN_CENTER:
+                x = inner.x0 + max(0.0, (inner.width - width) / 2)
+            elif block.align == _ALIGN_RIGHT:
+                x = inner.x1 - width
+            else:
+                x = inner.x0
+            page.insert_text(
+                (x, baseline),
+                line,
+                fontname=fontname,
+                fontsize=size,
+                color=block.color,
+                overlay=True,
+            )
+        baseline += step
+
+
+def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
+    if block.background is None:
+        return
+    rect = pymupdf.Rect(block.paint_bbox or block.bbox)
+    inset = 0.9
+    cover = pymupdf.Rect(rect.x0 + inset, rect.y0 + inset, rect.x1 - inset, rect.y1 - inset)
+    if cover.width < 1 or cover.height < 1 or cover.is_empty:
+        return
+    fill = block.background
+    if fill is not None and all(channel >= 0.9 for channel in fill):
+        fill = (1.0, 1.0, 1.0)
+    page.draw_rect(
+        cover,
+        color=fill,
+        fill=fill,
+        width=0,
+        overlay=True,
+    )
+
+
+def _ascender(font: pymupdf.Font) -> float:
+    value = float(font.ascender)
+    return value if value > 0.1 else 0.8
+
+
+def _descender(font: pymupdf.Font) -> float:
+    value = float(font.descender)
+    return value if value < -0.05 else -0.2
+
+
+def _line_step(font: pymupdf.Font, fontsize: float) -> float:
+    natural = (_ascender(font) - _descender(font)) * fontsize
+    return max(natural, fontsize * 1.15)
+
+
+def _block_height(font: pymupdf.Font, fontsize: float, line_count: int) -> float:
+    if line_count <= 0:
+        return 0.0
+    glyph = (_ascender(font) - _descender(font)) * fontsize
+    return glyph + (line_count - 1) * _line_step(font, fontsize)
+
+
+def _fit_text(
+    text: str,
+    font: pymupdf.Font,
+    max_width: float,
+    max_height: float,
+    max_size: float,
+    min_size: float,
+) -> tuple[float, list[str]]:
+    max_size = max(max_size, min_size)
+
+    def lines_at(size: float) -> list[str] | None:
+        lines = _layout_lines(text, font, size, max_width)
+        while len(lines) > 1 and lines[-1] == "":
+            lines.pop()
+        if _block_height(font, size, len(lines)) <= max_height + 0.4:
+            return lines
+        return None
+
+    fitted = lines_at(max_size)
+    if fitted is not None:
+        return max_size, fitted
+
+    best_size = min_size
+    best_lines = _layout_lines(text, font, min_size, max_width)
+    low, high = min_size, max_size
+    for _ in range(14):
+        mid = (low + high) / 2
+        fitted = lines_at(mid)
+        if fitted is not None:
+            best_size = mid
+            best_lines = fitted
+            low = mid
+        else:
+            high = mid
+    return best_size, best_lines
+
+
+def _layout_lines(text: str, font: pymupdf.Font, fontsize: float, max_width: float) -> list[str]:
+    lines: list[str] = []
+    for paragraph in text.split("\n"):
+        lines.extend(_wrap_paragraph(paragraph.strip(), font, fontsize, max_width))
+    return lines or [""]
+
+
+def _wrap_paragraph(
+    text: str,
+    font: pymupdf.Font,
+    fontsize: float,
+    max_width: float,
+) -> list[str]:
+    if not text:
+        return [""]
+    words = [part for part in re.split(r"[ \t]+", text) if part]
+    if not words:
+        return [""]
+    lines: list[str] = []
+    current: list[str] = []
+
+    def length(parts: list[str]) -> float:
+        return font.text_length(" ".join(parts), fontsize)
+
+    for word in words:
+        if max_width > 0 and font.text_length(word, fontsize) > max_width:
+            if current:
+                lines.append(" ".join(current))
+                current = []
+            lines.extend(_split_long_token(word, font, fontsize, max_width))
+            continue
+        trial = [*current, word]
+        if current and max_width > 0 and length(trial) > max_width:
+            lines.append(" ".join(current))
+            current = [word]
+        else:
+            current = trial
+    if current:
+        lines.append(" ".join(current))
+    if len(lines) >= 2:
+        last = lines[-1].split()
+        previous = lines[-2].split()
+        if len(last) == 1 and len(previous) >= 2:
+            moved = previous[-1]
+            merged = f"{moved} {lines[-1]}"
+            if max_width <= 0 or font.text_length(merged, fontsize) <= max_width:
+                lines[-2] = " ".join(previous[:-1])
+                lines[-1] = merged
+    return lines or [""]
+
+
+def _split_long_token(
+    token: str,
+    font: pymupdf.Font,
+    fontsize: float,
+    max_width: float,
+) -> list[str]:
+    if max_width <= 0:
+        return [token]
+    parts: list[str] = []
+    current = ""
+    for char in token:
+        trial = current + char
+        if current and font.text_length(trial, fontsize) > max_width:
+            parts.append(current)
+            current = char
+        else:
+            current = trial
+    if current:
+        parts.append(current)
+    return parts or [token]

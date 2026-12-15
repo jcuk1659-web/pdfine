@@ -1,0 +1,48 @@
+"""Async SQLite engine and session factory."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from backend.config import Settings, get_settings
+from backend.db.models import Base
+
+_engine = None
+_session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+def _migration_path() -> Path:
+    return Path(__file__).resolve().parent / "migrations" / "001_init.sql"
+
+
+async def init_db(settings: Settings | None = None) -> None:
+    global _engine, _session_factory
+    settings = settings or get_settings()
+    settings.resolved_data_dir.mkdir(parents=True, exist_ok=True)
+    _engine = create_async_engine(settings.resolved_database_url, future=True)
+    _session_factory = async_sessionmaker(_engine, expire_on_commit=False, class_=AsyncSession)
+    async with _engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        sql = _migration_path().read_text(encoding="utf-8")
+        for statement in sql.split(";"):
+            chunk = statement.strip()
+            if chunk:
+                await connection.execute(text(chunk))
+
+
+def session_factory() -> async_sessionmaker[AsyncSession]:
+    if _session_factory is None:
+        raise RuntimeError("База данных ещё не инициализирована.")
+    return _session_factory
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    if _session_factory is None:
+        await init_db()
+    factory = session_factory()
+    async with factory() as session:
+        yield session

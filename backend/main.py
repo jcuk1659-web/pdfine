@@ -1,0 +1,373 @@
+"""FastAPI application for PDF translation."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.config import Settings, get_settings
+from backend.db.models import Document, User
+from backend.db.session import get_session, init_db
+from backend.deps import current_user
+from backend.schemas import (
+    DocumentOut,
+    EditorBlockIn,
+    ErrorOut,
+    PageMetricOut,
+    PreviewOut,
+    PublicConfigOut,
+    RebuildIn,
+    RebuildOut,
+    UploadOut,
+    UserMeOut,
+)
+from backend.services.documents import (
+    DocumentError,
+    ensure_layout_preview,
+    ensure_original_preview,
+    get_owned_document,
+    load_blocks,
+    page_metrics,
+    preview_paths,
+    rebuild_document,
+    translate_for_user,
+)
+from backend.services.telegram import bot_username
+from backend.services.pdf_engine import PdfEngineError
+from backend.services.users import BalanceError
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    settings.resolved_data_dir.mkdir(parents=True, exist_ok=True)
+    await init_db(settings)
+    yield
+
+
+app = FastAPI(title="PDF Translator", version="0.2.0", lifespan=lifespan)
+_startup_settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_startup_settings.cors_origin_list or ["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _set_session_cookie(response: Response, settings: Settings, token: str) -> None:
+    response.set_cookie(
+        key=settings.cookie_name,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 180,
+    )
+
+
+def _http_error(exc: Exception, status: int = 400) -> HTTPException:
+    return HTTPException(status_code=status, detail=str(exc))
+
+
+def _preview_items(
+    document: Document,
+    request: Request,
+    token: str,
+    *,
+    paths: list[Path] | None = None,
+    route_name: str = "document_preview",
+) -> list[PreviewOut]:
+    items: list[PreviewOut] = []
+    for path in paths if paths is not None else preview_paths(document):
+        stem = path.stem
+        page = int(stem.split("-")[-1]) if "-" in stem else 0
+        url = str(request.url_for(route_name, doc_id=document.id, page=page))
+        if token:
+            url = f"{url}?token={token}"
+        items.append(PreviewOut(page=page, url=url))
+    return items
+
+
+def _block_models(document: Document) -> list[EditorBlockIn]:
+    return [EditorBlockIn.model_validate(item) for item in load_blocks(document)]
+
+
+def _layout_items(document: Document, request: Request, token: str) -> list[PreviewOut]:
+    items: list[PreviewOut] = []
+    for preview in _preview_items(document, request, ""):
+        url = str(request.url_for("layout_preview", doc_id=document.id, page=preview.page))
+        if token:
+            url = f"{url}?token={token}"
+        items.append(PreviewOut(page=preview.page, url=url))
+    return items
+
+
+def _original_items(document: Document, request: Request, token: str) -> list[PreviewOut]:
+    items: list[PreviewOut] = []
+    for preview in _preview_items(document, request, ""):
+        url = str(request.url_for("original_preview", doc_id=document.id, page=preview.page))
+        if token:
+            url = f"{url}?token={token}"
+        items.append(PreviewOut(page=preview.page, url=url))
+    return items
+
+
+async def _document_out(
+    document: Document,
+    request: Request,
+    token: str,
+    user: User,
+) -> DocumentOut:
+    metrics = await asyncio.to_thread(page_metrics, document)
+    return DocumentOut(
+        document_id=document.id,
+        filename=document.filename,
+        total_pages=document.total_pages,
+        translated_pages=document.translated_pages,
+        pages_balance=user.pages_balance,
+        blocks=_block_models(document),
+        previews=_preview_items(document, request, token),
+        original_previews=_original_items(document, request, token),
+        layout_previews=_layout_items(document, request, token),
+        pages=[PageMetricOut.model_validate(item) for item in metrics],
+        download_url=str(request.url_for("download_pdf", doc_id=document.id)),
+    )
+
+
+@app.exception_handler(PdfEngineError)
+async def pdf_engine_handler(_request: Request, exc: PdfEngineError) -> Response:
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=400, content=ErrorOut(detail=str(exc)).model_dump())
+
+
+@app.exception_handler(DocumentError)
+async def document_error_handler(_request: Request, exc: DocumentError) -> Response:
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=400, content=ErrorOut(detail=str(exc)).model_dump())
+
+
+@app.exception_handler(BalanceError)
+async def balance_error_handler(_request: Request, exc: BalanceError) -> Response:
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=402, content=ErrorOut(detail=str(exc)).model_dump())
+
+
+@app.get("/api/public/config", response_model=PublicConfigOut)
+async def public_config(settings: Settings = Depends(get_settings)) -> PublicConfigOut:
+    username = await bot_username(settings.telegram_bot_token)
+    return PublicConfigOut(
+        telegram_bot_username=username,
+        telegram_bonus_pages=settings.telegram_bonus_pages,
+        guest_free_pages=settings.guest_free_pages,
+    )
+
+
+@app.get("/api/user/me", response_model=UserMeOut)
+async def user_me(
+    response: Response,
+    user: User = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+) -> UserMeOut:
+    token = user.session_token or ""
+    _set_session_cookie(response, settings, token)
+    return UserMeOut(
+        id=user.id,
+        pages_balance=user.pages_balance,
+        telegram_linked=user.telegram_id is not None,
+        pro_editor_until=user.pro_editor_until,
+        session_token=token,
+    )
+
+
+@app.post("/api/upload", response_model=UploadOut)
+async def upload_pdf(
+    request: Request,
+    response: Response,
+    file: UploadFile = File(...),
+    profile: str = Form("general"),
+    source_lang: str | None = Form(None),
+    target_lang: str | None = Form(None),
+    page_from: int | None = Form(None),
+    page_to: int | None = Form(None),
+    pages: str | None = Form(None),
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> UploadOut:
+    filename = file.filename or "document.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Нужен файл PDF.")
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(status_code=400, detail="Файл пустой.")
+    if len(payload) > 100 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Файл больше 100 МБ. Загрузите PDF до 100 МБ.")
+    try:
+        document = await translate_for_user(
+            session,
+            settings,
+            user,
+            source_bytes=payload,
+            filename=filename,
+            profile=profile,
+            page_from=page_from,
+            page_to=page_to,
+            pages=pages,
+            source_lang=source_lang,
+            target_lang=target_lang,
+        )
+    except (PdfEngineError, DocumentError) as exc:
+        raise _http_error(exc) from exc
+    except BalanceError as exc:
+        raise _http_error(exc, status=402) from exc
+    await session.refresh(user)
+    token = user.session_token or ""
+    _set_session_cookie(response, settings, token)
+    charged = document.translated_pages
+    return UploadOut(
+        document_id=document.id,
+        filename=document.filename,
+        total_pages=document.total_pages,
+        translated_pages=document.translated_pages,
+        pages_charged=charged,
+        pages_balance=user.pages_balance,
+        truncated=document.translated_pages < document.total_pages,
+        profile=profile,
+        blocks=_block_models(document),
+        previews=_preview_items(document, request, token),
+        original_previews=_original_items(document, request, token),
+        layout_previews=_layout_items(document, request, token),
+        pages=[PageMetricOut.model_validate(item) for item in await asyncio.to_thread(page_metrics, document)],
+    )
+
+
+@app.post("/api/rebuild/{doc_id}", response_model=RebuildOut)
+async def rebuild(
+    doc_id: int,
+    body: RebuildIn,
+    request: Request,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> RebuildOut:
+    try:
+        document = await rebuild_document(
+            session,
+            settings,
+            user,
+            doc_id,
+            [item.model_dump() for item in body.blocks],
+        )
+    except (PdfEngineError, DocumentError) as exc:
+        raise _http_error(exc) from exc
+    return RebuildOut(
+        document_id=document.id,
+        translated_pages=document.translated_pages,
+        blocks=_block_models(document),
+        previews=_preview_items(document, request, user.session_token or ""),
+        original_previews=_original_items(document, request, user.session_token or ""),
+        layout_previews=_layout_items(document, request, user.session_token or ""),
+        pages=[PageMetricOut.model_validate(item) for item in await asyncio.to_thread(page_metrics, document)],
+        download_url=str(request.url_for("download_pdf", doc_id=document.id)),
+    )
+
+
+@app.get("/api/documents/{doc_id}", response_model=DocumentOut)
+async def read_document(
+    doc_id: int,
+    request: Request,
+    response: Response,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> DocumentOut:
+    try:
+        document = await get_owned_document(session, user, doc_id)
+    except DocumentError as exc:
+        raise _http_error(exc, status=404) from exc
+    token = user.session_token or ""
+    _set_session_cookie(response, settings, token)
+    return await _document_out(document, request, token, user)
+
+
+@app.get("/api/download/{doc_id}", name="download_pdf")
+async def download_pdf(
+    doc_id: int,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> FileResponse:
+    try:
+        document = await get_owned_document(session, user, doc_id)
+    except DocumentError as exc:
+        raise _http_error(exc, status=404) from exc
+    path = Path(document.result_pdf_path or "")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Переведённый PDF ещё не готов.")
+    download_name = Path(document.filename).stem + ".ru.pdf"
+    return FileResponse(path, media_type="application/pdf", filename=download_name)
+
+
+@app.get("/api/documents/{doc_id}/original/{page}", name="original_preview")
+async def original_preview(
+    doc_id: int,
+    page: int,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> FileResponse:
+    try:
+        document = await get_owned_document(session, user, doc_id)
+        path = await asyncio.to_thread(ensure_original_preview, document, page)
+    except DocumentError as exc:
+        raise _http_error(exc, status=404) from exc
+    except PdfEngineError as exc:
+        raise _http_error(exc) from exc
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/documents/{doc_id}/layout/{page}", name="layout_preview")
+async def layout_preview(
+    doc_id: int,
+    page: int,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> FileResponse:
+    try:
+        document = await get_owned_document(session, user, doc_id)
+        path = await asyncio.to_thread(ensure_layout_preview, document, page)
+    except DocumentError as exc:
+        raise _http_error(exc, status=404) from exc
+    except PdfEngineError as exc:
+        raise _http_error(exc) from exc
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/documents/{doc_id}/preview/{page}", name="document_preview")
+async def document_preview(
+    doc_id: int,
+    page: int,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> FileResponse:
+    try:
+        document = await get_owned_document(session, user, doc_id)
+    except DocumentError as exc:
+        raise _http_error(exc, status=404) from exc
+    path = Path(document.original_pdf_path).parent / "previews" / f"page-{page}.png"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Превью страницы не найдено.")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
