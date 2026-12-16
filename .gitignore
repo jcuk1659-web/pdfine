@@ -14,3 +14,5 @@ node_modules/
 *.log
 
 document.ru.pdf
+ 
+server.env

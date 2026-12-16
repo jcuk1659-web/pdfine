@@ -838,7 +838,7 @@ function OverlayBlock({
   onNudge: (id: string, dx: number, dy: number) => void;
   canGrowFont: (id: string, nextFont: number, estimatedHeightPx: number, pxPerPt: number) => boolean;
 }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLButtonElement>(null);
   const origin = useRef(block.bbox);
   const bboxRef = useRef(block.bbox);
   useEffect(() => {
