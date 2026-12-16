@@ -1132,6 +1132,34 @@ def _bind_tokens(text: str) -> str:
     return text
 
 
+def _ensure_source_numbers(source: str, translated: str) -> str:
+    """If the model dropped digits and collapsed the line, keep the source text."""
+
+    numbers = re.findall(r"\d+", source)
+    if not numbers:
+        return translated
+    missing = [number for number in numbers if number not in translated]
+    if not missing:
+        return translated
+    collapsed = len(translated.strip()) < max(8, int(len(source.strip()) * 0.5))
+    if collapsed or len(missing) == len(numbers):
+        logger.warning("В переводе пропали числа из «%s»; оставляю исходник", source[:80])
+        return source
+    logger.warning("В переводе не хватает чисел %s из «%s»", missing, source[:80])
+    return translated
+
+
+def _is_atomic_token(text: str) -> bool:
+    """Digits and short codes must stay one piece — splitting «10» yields a clipped «1»."""
+
+    stripped = text.strip()
+    if not stripped or any(char.isspace() for char in stripped):
+        return False
+    if len(stripped) > 24:
+        return False
+    return not any(char.isalpha() for char in stripped)
+
+
 def _include_source_font_runs(
     blocks: list[TextBlock],
     jobs: list[tuple[TextBlock, str]],
@@ -1219,6 +1247,7 @@ def _translated_jobs(
                     block.text,
                     _sanitize_pdf_text(_keep_marker(block.text, candidate)),
                 )
+                prepared = _ensure_source_numbers(block.text, prepared)
                 translations[id(block)] = prepared
                 if _equivalent(block.text, prepared):
                     continue
@@ -1453,7 +1482,8 @@ def _chat_payload(
             "Write only in the target script. Transliterate company names, personal names and street names; "
             "do not invent another street and do not leave those names in English when the target is not English. "
             "If a line repeats the same phrase in a second language, output the target text once. "
-            "Keep the translation compact, close to the source length, especially headings. "
+            "Preserve every digit, page number, brand name and identifier from the source; never drop them "
+            "to shorten the line. Prefer a complete translation over a compact one. "
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     else:
@@ -1463,7 +1493,8 @@ def _chat_payload(
             "Write only in the target script. Transliterate company names, personal names and street names; "
             "do not invent another street and do not leave those names in English when the target is not English. "
             "If a line repeats the same phrase in a second language, output the target text once. "
-            "Keep the translation compact, close to the source length, especially headings. "
+            "Preserve every digit, page number, brand name and identifier from the source; never drop them "
+            "to shorten the line. Prefer a complete translation over a compact one. "
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
@@ -1943,13 +1974,30 @@ def _draw_block(
 
     text = _bind_tokens(_sanitize_pdf_text(text, font))
     max_size = block.font_size if block.font_size > 0 else 11.0
+    # Pure digit/code runs often sit in a tight glyph bbox; widen slightly so
+    # «10» is not character-split into «1» + «0» and then clipped.
+    draw_width = inner.width
+    if _is_atomic_token(text):
+        needed = font.text_length(text, max_size)
+        if needed > draw_width:
+            grow = min(needed - draw_width + 2.0, max(8.0, max_size * 0.35))
+            inner = pymupdf.Rect(
+                max(page.rect.x0, inner.x0 - grow * 0.15),
+                inner.y0,
+                min(page.rect.x1, inner.x1 + grow),
+                inner.y1,
+            )
+            draw_width = inner.width
     if exact_size:
         size = max_size
-        lines = _layout_lines(text, font, size, inner.width)
+        lines = _layout_lines(text, font, size, draw_width)
     else:
         floor = _MIN_FONT_SIZE if inner.height >= _MIN_FONT_SIZE else max(2.0, inner.height * 0.75)
         min_size = min(floor, max_size)
-        size, lines = _fit_text(text, font, inner.width, inner.height, max_size, min_size)
+        if block.single_line or _is_atomic_token(text):
+            size, lines = _fit_single_line(text, font, draw_width, inner.height, max_size, min_size)
+        else:
+            size, lines = _fit_text(text, font, draw_width, inner.height, max_size, min_size)
     step = _line_step(font, size)
     visual = _block_height(font, size, len(lines))
     if block.single_line and visual < inner.height:
@@ -2037,6 +2085,8 @@ def _fit_text(
         lines = _layout_lines(text, font, size, max_width)
         while len(lines) > 1 and lines[-1] == "":
             lines.pop()
+        if any(line and font.text_length(line, size) > max_width + 0.5 for line in lines):
+            return None
         if _block_height(font, size, len(lines)) <= max_height + 0.4:
             return lines
         return None
@@ -2060,6 +2110,38 @@ def _fit_text(
     return best_size, best_lines
 
 
+def _fit_single_line(
+    text: str,
+    font: pymupdf.Font,
+    max_width: float,
+    max_height: float,
+    max_size: float,
+    min_size: float,
+) -> tuple[float, list[str]]:
+    """Shrink until the whole string fits one line — never split digits like «10»."""
+
+    max_size = max(max_size, min_size)
+    compact = " ".join(text.replace("\n", " ").split()) or text
+
+    def fits(size: float) -> bool:
+        if font.text_length(compact, size) > max_width + 0.5:
+            return False
+        return _block_height(font, size, 1) <= max_height + 0.4
+
+    if fits(max_size):
+        return max_size, [compact]
+    best = min_size
+    low, high = min_size, max_size
+    for _ in range(14):
+        mid = (low + high) / 2
+        if fits(mid):
+            best = mid
+            low = mid
+        else:
+            high = mid
+    return best, [compact]
+
+
 def _layout_lines(text: str, font: pymupdf.Font, fontsize: float, max_width: float) -> list[str]:
     lines: list[str] = []
     for paragraph in text.split("\n"):
@@ -2075,6 +2157,8 @@ def _wrap_paragraph(
 ) -> list[str]:
     if not text:
         return [""]
+    if _is_atomic_token(text):
+        return [text]
     words = [part for part in re.split(r"[ \t]+", text) if part]
     if not words:
         return [""]
@@ -2118,6 +2202,8 @@ def _split_long_token(
     max_width: float,
 ) -> list[str]:
     if max_width <= 0:
+        return [token]
+    if _is_atomic_token(token):
         return [token]
     parts: list[str] = []
     current = ""
