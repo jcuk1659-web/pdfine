@@ -96,6 +96,10 @@ async def link_telegram(
 async def charge_pages(session: AsyncSession, user: User, pages: int) -> int:
     if pages <= 0:
         raise BalanceError("Нет страниц для перевода.")
+    from backend.config import get_settings
+
+    if not get_settings().page_limits_enabled:
+        return pages
     if user.pages_balance <= 0:
         raise BalanceError("Недостаточно страниц на балансе.")
     charged = min(pages, user.pages_balance)
@@ -107,6 +111,10 @@ async def charge_pages(session: AsyncSession, user: User, pages: int) -> int:
 
 async def refund_pages(session: AsyncSession, user: User, pages: int) -> None:
     if pages <= 0:
+        return
+    from backend.config import get_settings
+
+    if not get_settings().page_limits_enabled:
         return
     user.pages_balance += pages
     await session.commit()

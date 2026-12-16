@@ -123,19 +123,28 @@ def _original_items(document: Document, request: Request, token: str) -> list[Pr
     return items
 
 
+def _pages_balance_for_client(user: User, settings: Settings) -> int:
+    """Show a high balance while page limits are off, so the UI does not look empty."""
+
+    if not settings.page_limits_enabled:
+        return max(user.pages_balance, 9999)
+    return user.pages_balance
+
+
 async def _document_out(
     document: Document,
     request: Request,
     token: str,
     user: User,
 ) -> DocumentOut:
+    settings = get_settings()
     metrics = await asyncio.to_thread(page_metrics, document)
     return DocumentOut(
         document_id=document.id,
         filename=document.filename,
         total_pages=document.total_pages,
         translated_pages=document.translated_pages,
-        pages_balance=user.pages_balance,
+        pages_balance=_pages_balance_for_client(user, settings),
         blocks=_block_models(document),
         previews=_preview_items(document, request, token),
         original_previews=_original_items(document, request, token),
@@ -186,7 +195,7 @@ async def user_me(
     _set_session_cookie(response, settings, token)
     return UserMeOut(
         id=user.id,
-        pages_balance=user.pages_balance,
+        pages_balance=_pages_balance_for_client(user, settings),
         telegram_linked=user.telegram_id is not None,
         pro_editor_until=user.pro_editor_until,
         session_token=token,
@@ -244,7 +253,7 @@ async def upload_pdf(
         total_pages=document.total_pages,
         translated_pages=document.translated_pages,
         pages_charged=charged,
-        pages_balance=user.pages_balance,
+        pages_balance=_pages_balance_for_client(user, settings),
         truncated=document.translated_pages < document.total_pages,
         profile=profile,
         blocks=_block_models(document),

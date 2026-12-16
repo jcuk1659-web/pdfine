@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     data_dir: str = ""
     guest_free_pages: int = 3
     telegram_bonus_pages: int = 2
+    # When false, translations do not spend pages (for staging / testing).
+    page_limits_enabled: bool = True
     cookie_name: str = "pdf_session"
 
     @property

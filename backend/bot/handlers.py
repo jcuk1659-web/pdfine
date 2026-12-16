@@ -148,7 +148,7 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
             payload = tmp_path.read_bytes()
             async with session_factory() as session:
                 user = await get_or_create_telegram_user(session, settings, message.from_user.id)
-                if user.pages_balance <= 0:
+                if settings.page_limits_enabled and user.pages_balance <= 0:
                     raise BalanceError("Недостаточно страниц на балансе.")
                 stored = await translate_for_user(
                     session,
@@ -158,7 +158,7 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
                     filename=name,
                     profile="general",
                     page_from=1,
-                    page_limit=user.pages_balance,
+                    page_limit=None if not settings.page_limits_enabled else user.pages_balance,
                 )
                 await session.refresh(user)
                 result_path = Path(stored.result_pdf_path or "")
