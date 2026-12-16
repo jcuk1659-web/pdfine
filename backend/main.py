@@ -87,11 +87,15 @@ def _preview_items(
     items: list[PreviewOut] = []
     for path in paths if paths is not None else preview_paths(document):
         stem = path.stem
-        page = int(stem.split("-")[-1]) if "-" in stem else 0
+        try:
+            page = int(stem.rsplit("-", 1)[-1]) if "-" in stem else 0
+        except ValueError:
+            page = 0
         url = str(request.url_for(route_name, doc_id=document.id, page=page))
         if token:
             url = f"{url}?token={token}"
         items.append(PreviewOut(page=page, url=url))
+    items.sort(key=lambda item: item.page)
     return items
 
 

@@ -472,7 +472,12 @@ export function EditorScreen({ documentId }: { documentId: string }) {
     () => blocks.filter((block) => block.page_index === page - 1),
     [blocks, page],
   );
-  const pages = document?.previews.length ? document.previews : document?.original_previews ?? [];
+  const pages = useMemo(() => {
+    const list = document?.previews.length
+      ? document.previews
+      : document?.original_previews ?? [];
+    return [...list].sort((a, b) => a.page - b.page);
+  }, [document?.previews, document?.original_previews]);
 
   const reportHeight = useCallback((id: string, offsetHeight: number, pxPerPt: number) => {
     if (pxPerPt <= 0 || offsetHeight <= 0) return;

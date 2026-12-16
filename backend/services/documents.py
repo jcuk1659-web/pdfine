@@ -230,13 +230,25 @@ def preview_paths(document: Document) -> list[Path]:
     return _page_pngs(document, "previews")
 
 
+def _preview_page_number(path: Path) -> int:
+    """Parse ``page-12.png`` as 12. Lexicographic name sort breaks 10+ pages."""
+
+    stem = path.stem
+    if "-" not in stem:
+        return 0
+    try:
+        return int(stem.rsplit("-", 1)[-1])
+    except ValueError:
+        return 0
+
+
 def _page_pngs(document: Document, folder_name: str) -> list[Path]:
     if not document.original_pdf_path:
         return []
     folder = Path(document.original_pdf_path).parent / folder_name
     if not folder.is_dir():
         return []
-    return sorted(folder.glob("page-*.png"), key=lambda path: path.name)
+    return sorted(folder.glob("page-*.png"), key=_preview_page_number)
 
 
 def page_metrics(document: Document) -> list[dict[str, float | int]]:
