@@ -1133,19 +1133,38 @@ def _bind_tokens(text: str) -> str:
 
 
 def _ensure_source_numbers(source: str, translated: str) -> str:
-    """If the model dropped digits and collapsed the line, keep the source text."""
+    """Reject translations that drop digits or collapse the line."""
 
-    numbers = re.findall(r"\d+", source)
-    if not numbers:
-        return translated
-    missing = [number for number in numbers if number not in translated]
-    if not missing:
-        return translated
-    collapsed = len(translated.strip()) < max(8, int(len(source.strip()) * 0.5))
-    if collapsed or len(missing) == len(numbers):
-        logger.warning("В переводе пропали числа из «%s»; оставляю исходник", source[:80])
+    src = source.strip()
+    dst = translated.strip()
+    if not dst:
         return source
-    logger.warning("В переводе не хватает чисел %s из «%s»", missing, source[:80])
+
+    numbers = re.findall(r"\d+", src)
+    missing = [number for number in numbers if number not in dst]
+    if missing:
+        logger.warning(
+            "В переводе пропали числа %s из «%s»; оставляю исходник",
+            missing,
+            src[:80],
+        )
+        return source
+
+    # Brand / product tokens in Latin should survive (e.g. pdfine).
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", src):
+        if token.lower() in {"page", "end", "of", "the", "and", "for", "test"}:
+            continue
+        if token.lower() not in dst.lower() and token not in dst:
+            logger.warning(
+                "В переводе пропал идентификатор «%s» из «%s»; оставляю исходник",
+                token,
+                src[:80],
+            )
+            return source
+
+    if len(dst) < max(6, int(len(src) * 0.4)):
+        logger.warning("Перевод слишком короткий для «%s»; оставляю исходник", src[:80])
+        return source
     return translated
 
 
@@ -1484,6 +1503,7 @@ def _chat_payload(
             "If a line repeats the same phrase in a second language, output the target text once. "
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
+            'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     else:
@@ -1495,6 +1515,7 @@ def _chat_payload(
             "If a line repeats the same phrase in a second language, output the target text once. "
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
+            'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
