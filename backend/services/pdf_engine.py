@@ -995,13 +995,13 @@ def _finalize_ocr_block(
     # Fall back to OCR span color when sampling fails (near-black page noise).
     if color == (0.0, 0.0, 0.0) and extracted.color != (0.0, 0.0, 0.0):
         color = extracted.color
-    # Keep plates tight — wide white bars looked worse than slight overflow.
-    pad = max(2.0, size * 0.12)
+    # Tight plate: wide right pad punches through table/frame strokes.
+    pad = max(1.5, size * 0.1)
     cover_box = (
         max(page.rect.x0 + 8.0, x0 - pad),
-        max(page.rect.y0 + 8.0, y0 - pad * 0.4),
-        min(page.rect.x1 - 8.0, x1 + pad * 1.8),
-        min(page.rect.y1 - 8.0, y1 + pad * 0.45),
+        max(page.rect.y0 + 8.0, y0 - pad * 0.35),
+        min(page.rect.x1 - 8.0, x1 + pad * 0.55),
+        min(page.rect.y1 - 8.0, y1 + pad * 0.4),
     )
     return replace(
         extracted,
@@ -2709,12 +2709,13 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
     if rect.is_empty:
         return
     if block.cover_source:
-        pad = max(1.5, (block.font_size or 11.0) * 0.1)
+        # Inset on the right so vector plates do not erase frame strokes.
+        pad = max(1.2, (block.font_size or 11.0) * 0.08)
         cover = pymupdf.Rect(
             rect.x0 - pad,
-            rect.y0 - pad * 0.3,
-            rect.x1 + pad,
-            rect.y1 + pad * 0.35,
+            rect.y0 - pad * 0.25,
+            rect.x1 - 0.6,
+            rect.y1 + pad * 0.3,
         ) & page.rect
         fill = block.background or (0.96, 0.97, 0.98)
         page.draw_rect(cover, color=fill, fill=fill, width=0, overlay=True)
@@ -2827,6 +2828,56 @@ def _local_background_from_pixmap(
     )
 
 
+def _ocr_right_inside_fill(
+    pixmap: pymupdf.Pixmap,
+    y0: float,
+    y1: float,
+    start_x: float,
+    limit_x: float,
+    scale: float,
+    fill: tuple[int, int, int],
+) -> float:
+    """Clamp bleach before leaving cell fill (light frame or page paper)."""
+
+    if limit_x <= start_x:
+        return start_x
+    iy0 = max(0, int(y0 * scale))
+    iy1 = min(pixmap.height, max(iy0 + 1, int(y1 * scale)))
+    mid_y = (iy0 + iy1) // 2
+    x = max(0, int(start_x * scale))
+    end = min(pixmap.width - 1, int(limit_x * scale))
+    edge_run = 0
+    need = max(2, int(round(0.55 * scale)))
+    step = max(1, int(round(0.25 * scale)))
+    fr, fg, fb = fill
+    while x <= end:
+        edge = 0
+        dark = 0
+        for dy in (-5, -3, -1, 1, 3, 5):
+            yy = max(0, min(pixmap.height - 1, mid_y + dy))
+            pixel = _pixel_rgb(pixmap, x, yy)
+            delta = (
+                abs(pixel[0] - fr) + abs(pixel[1] - fg) + abs(pixel[2] - fb)
+            )
+            lum = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
+            if lum < 140:
+                dark += 1
+            elif delta >= 36:
+                edge += 1
+        if dark >= 1:
+            # Still over glyph ink / halo — keep going.
+            edge_run = 0
+        elif edge >= 3:
+            edge_run += 1
+            if edge_run >= need:
+                # Keep a hair inside the cell so the frame stroke survives.
+                return max(start_x, (x / scale) - 1.5)
+        else:
+            edge_run = 0
+        x += step
+    return limit_x
+
+
 def _bleach_pixmap_rect(
     pixmap: pymupdf.Pixmap,
     bbox: tuple[float, float, float, float],
@@ -2836,13 +2887,14 @@ def _bleach_pixmap_rect(
     """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
 
     x0, y0, x1, y1 = bbox
-    # Generous pad so English bitmap glyphs are fully covered (no ghosting).
-    pad_x = 2.2 * scale
-    pad_y = 1.6 * scale
-    ix0 = max(0, int(x0 * scale - pad_x))
-    iy0 = max(0, int(y0 * scale - pad_y * 0.55))
-    ix1 = min(pixmap.width, int(x1 * scale + pad_x))
-    iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.55))
+    # Prefer left/vertical pad; keep right tight so frame lines survive.
+    pad_l = 2.0 * scale
+    pad_r = 0.8 * scale
+    pad_y = 1.4 * scale
+    ix0 = max(0, int(x0 * scale - pad_l))
+    iy0 = max(0, int(y0 * scale - pad_y * 0.5))
+    ix1 = min(pixmap.width, int(x1 * scale + pad_r))
+    iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.5))
     if ix1 <= ix0 or iy1 <= iy0:
         return
     if fill is None:
@@ -2886,16 +2938,31 @@ def _bleach_ocr_bitmaps(
             needed = face.text_length(text, size) + 4.0
         else:
             needed = max(x1 - x0, len(text) * size * 0.55)
-        right = min(page.rect.x1 - 8.0, max(x1, gx1, x0 + needed))
-        # Union of source glyphs + room for longer Cyrillic — then bleach that.
-        bleach = (
-            min(x0, gx0),
-            min(y0, gy0),
-            right,
-            max(y1, gy1),
+        desired = min(page.rect.x1 - 8.0, max(x1, gx1, x0 + needed))
+        left = min(x0, gx0)
+        glyph_right = max(x1, gx1)
+        top = min(y0, gy0)
+        bottom = max(y1, gy1)
+        # Sample fill from the left half of the line (avoids frame pixels).
+        probe = left + max(6.0, (glyph_right - left) * 0.45)
+        local = _local_background_from_pixmap(pix, (left, top, probe, bottom), scale)
+        # Only scan past the source glyphs — mid-line hits anti-aliased ink false edges.
+        scan_from = max(left + 12.0, glyph_right + 0.8)
+        cell_right = _ocr_right_inside_fill(
+            pix,
+            top,
+            bottom,
+            scan_from,
+            max(desired, glyph_right + 4.0),
+            scale,
+            local,
         )
-        local = _local_background_from_pixmap(pix, bleach, scale)
-        draw = (x0, min(y0, gy0), right, max(y1, gy1))
+        # Extra inset so pixmap pad cannot chew the border.
+        cell_right = max(left + 12.0, cell_right - 2.5)
+        right = min(desired, cell_right)
+        bleach_right = min(max(glyph_right, left + 1.0) + 0.6, cell_right)
+        bleach = (left, top, max(left + 1.0, bleach_right), bottom)
+        draw = (left, top, max(left + 1.0, right), bottom)
         block.bbox = draw
         block.paint_bbox = draw
         block.background = (local[0] / 255.0, local[1] / 255.0, local[2] / 255.0)
