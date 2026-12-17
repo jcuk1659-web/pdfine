@@ -803,8 +803,110 @@ def _ocr_image_text_blocks(
             if refined is not None:
                 page_found.append(refined)
 
+        # Large banner titles (INVOICE) often miss both passes — OCR the top band alone.
+        for extracted in _ocr_top_banner_blocks(page, page_index, tess_lang, page_found):
+            refined = _finalize_ocr_block(page, extracted, native, page_found)
+            if refined is not None:
+                page_found.append(refined)
+
         found.extend(page_found)
     return found
+
+
+def _ocr_top_banner_blocks(
+    page: pymupdf.Page,
+    page_index: int,
+    tess_lang: str,
+    already: list[TextBlock],
+) -> list[TextBlock]:
+    """Re-OCR the top strip when no large title block was found."""
+
+    band = pymupdf.Rect(
+        page.rect.x0,
+        page.rect.y0,
+        page.rect.x1,
+        page.rect.y0 + min(140.0, page.rect.height * 0.22),
+    )
+    has_large = any(
+        block.bbox[1] <= band.y1
+        and (block.bbox[3] - block.bbox[1]) >= 18
+        and len(block.text.strip()) <= 32
+        for block in already
+    )
+    if has_large:
+        return []
+    try:
+        pixmap = page.get_pixmap(clip=band, matrix=pymupdf.Matrix(3, 3), alpha=False)
+    except (RuntimeError, ValueError):
+        return []
+    temp = pymupdf.open()
+    built: list[TextBlock] = []
+    words: list = []
+    try:
+        scratch = temp.new_page(width=band.width, height=band.height)
+        scratch.insert_image(scratch.rect, pixmap=pixmap)
+        try:
+            textpage = scratch.get_textpage_ocr(
+                flags=0,
+                language=tess_lang,
+                dpi=320,
+                full=True,
+            )
+            raw = scratch.get_text("dict", sort=True, textpage=textpage)
+            words = scratch.get_text("words", textpage=textpage) or []
+        except Exception:
+            return []
+        for block in raw.get("blocks") or []:
+            if int(block.get("type", 0)) != 0:
+                continue
+            for extracted in _blocks_from_dict(scratch, page_index, block, ([], [])):
+                x0, y0, x1, y1 = extracted.bbox
+                mapped = (
+                    band.x0 + x0,
+                    band.y0 + y0,
+                    band.x0 + x1,
+                    band.y0 + y1,
+                )
+                built.append(replace(extracted, bbox=mapped, page_index=page_index))
+    finally:
+        temp.close()
+
+    if not built and words:
+        # Fallback: join all words in the banner into one title line.
+        tokens = [
+            str(word[4]).strip()
+            for word in words
+            if word and len(word) >= 5 and str(word[4]).strip()
+        ]
+        text = " ".join(tokens).strip()
+        if _needs_translation(text):
+            xs = [float(word[0]) for word in words if word and len(word) >= 5]
+            ys = [float(word[1]) for word in words if word and len(word) >= 5]
+            xe = [float(word[2]) for word in words if word and len(word) >= 5]
+            ye = [float(word[3]) for word in words if word and len(word) >= 5]
+            if xs and ys and xe and ye:
+                mapped = (
+                    band.x0 + min(xs),
+                    band.y0 + min(ys),
+                    band.x0 + max(xe),
+                    band.y0 + max(ye),
+                )
+                height = max(1.0, mapped[3] - mapped[1])
+                built.append(
+                    TextBlock(
+                        page_index=page_index,
+                        bbox=mapped,
+                        text=text,
+                        font_size=_ocr_font_size_from_bbox(mapped, height * 0.8),
+                        color=_sample_ink_color(page, mapped),
+                        bold=True,
+                        align=_ALIGN_LEFT,
+                        single_line=True,
+                        background=None,
+                        in_table=False,
+                    )
+                )
+    return built
 
 
 def _ocr_blocks_from_words(
@@ -961,11 +1063,18 @@ def _sample_ink_color(
         chromatic and len(chromatic) / max(len(ink), 1) >= 0.04
     )
     chosen = chromatic if use_chroma else ink
-    return (
-        sum(pixel[0] for pixel in chosen) / len(chosen) / 255.0,
-        sum(pixel[1] for pixel in chosen) / len(chosen) / 255.0,
-        sum(pixel[2] for pixel in chosen) / len(chosen) / 255.0,
-    )
+    red = sum(pixel[0] for pixel in chosen) / len(chosen) / 255.0
+    green = sum(pixel[1] for pixel in chosen) / len(chosen) / 255.0
+    blue = sum(pixel[2] for pixel in chosen) / len(chosen) / 255.0
+    chroma = max(red, green, blue) - min(red, green, blue)
+    luminance = 0.299 * red + 0.587 * green + 0.114 * blue
+    # Washed-out gray samples make translated overlays look faded.
+    if chroma < 0.08 and luminance > 0.2:
+        return (0.08, 0.1, 0.14)
+    if luminance > 0.72:
+        scale = 0.42 / max(luminance, 0.01)
+        return (red * scale, green * scale, blue * scale)
+    return (red, green, blue)
 
 
 def _table_grid(page: pymupdf.Page) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
@@ -1948,6 +2057,7 @@ def _chat_payload(
             'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
             'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
             'Example: "Order date: 12 March 2024" -> "Дата заказа: 12 марта 2024". '
+            'Example: "INVOICE" -> "СЧЁТ". '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     else:
@@ -1965,6 +2075,7 @@ def _chat_payload(
             'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
             'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
             'Example: "Order date: 12 March 2024" -> "Дата заказа: 12 марта 2024". '
+            'Example: "INVOICE" -> "СЧЁТ". '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
