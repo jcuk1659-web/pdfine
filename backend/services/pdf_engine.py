@@ -758,10 +758,12 @@ def _ocr_image_text_blocks(
             images = page.get_images(full=True)
         except Exception:
             images = []
-        # Full-page OCR only when there is almost no native text (scan).
+        # Only OCR scan-like pages. Running Tesseract on every illustrated
+        # text PDF hangs/kills uvicorn and the upload UI looks like a reload.
         native = by_page.get(page_index) or []
         native_letters = sum(len(re.findall(r"\S", block.text)) for block in native)
-        full = native_letters < 12 and bool(images)
+        if native_letters >= 12:
+            continue
         if not images and native_letters >= 12:
             continue
         try:
@@ -769,7 +771,7 @@ def _ocr_image_text_blocks(
                 flags=0,
                 language=tess_lang,
                 dpi=200,
-                full=full,
+                full=True,
             )
             raw = page.get_text("dict", flags=flags, sort=True, textpage=textpage)
         except Exception as exc:

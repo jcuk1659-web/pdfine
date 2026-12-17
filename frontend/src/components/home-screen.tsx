@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Check, ChevronDown, CloudUpload, FileText, Loader2 } from "lucide-react";
 
@@ -121,6 +121,13 @@ export function HomeScreen() {
     }
   }
 
+  function onPickFile(event: ChangeEvent<HTMLInputElement>) {
+    event.preventDefault();
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void sendFile(file);
+  }
+
   return (
     <main className="relative min-h-screen bg-[#F8F9FA] px-4 py-6 sm:px-6 sm:py-8">
       <div className="mx-auto flex w-full max-w-[1240px] justify-end">
@@ -203,11 +210,7 @@ export function HomeScreen() {
                 type="file"
                 accept="application/pdf,.pdf"
                 className="sr-only"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) void sendFile(file);
-                }}
+                onChange={onPickFile}
               />
 
               <Button
