@@ -1387,8 +1387,61 @@ _COMMON_LATIN_WORDS = frozenset(
         "value",
         "unit",
         "units",
+        "usd",
+        "eur",
+        "gbp",
+        "pcs",
+        "sku",
+        "customer",
+        "product",
+        "please",
+        "pay",
+        "within",
+        "days",
+        "thank",
+        "you",
+        "your",
+        "business",
+        "monthly",
+        "sales",
+        "report",
+        "january",
+        "february",
+        "march",
+        "april",
+        "growth",
+        "versus",
+        "last",
+        "year",
+        "wireless",
+        "mouse",
+        "invoice",
+        "company",
+        "trading",
     }
 )
+
+
+def _is_protective_latin_token(token: str) -> bool:
+    """True for brands/SKUs that must survive; false for ordinary English labels."""
+
+    lower = token.lower()
+    if lower in _COMMON_LATIN_WORDS:
+        return False
+    # Hyphenated lowercase compounds are phrases ("page-order"), not brands.
+    if "-" in token and token == token.lower():
+        return False
+    if any(char.isdigit() for char in token):
+        return True
+    if token.isupper() and 2 <= len(token) <= 6:
+        return True
+    # lowercase product marks like «pdfine»
+    if token.islower() and token.isascii() and token.isalpha() and len(token) >= 4:
+        return True
+    # CamelCase / internal capitals (iPhone), not plain Title Case (Customer).
+    if any(char.isupper() for char in token[1:]) and not token.isupper():
+        return True
+    return False
 
 
 def _brand_tokens(source: str) -> list[str]:
@@ -1396,11 +1449,7 @@ def _brand_tokens(source: str) -> list[str]:
 
     found: list[str] = []
     for token in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", source):
-        lower = token.lower()
-        if lower in _COMMON_LATIN_WORDS:
-            continue
-        # Hyphenated lowercase compounds are phrases ("page-order"), not brands.
-        if "-" in token and token == token.lower():
+        if not _is_protective_latin_token(token):
             continue
         if token not in found:
             found.append(token)
