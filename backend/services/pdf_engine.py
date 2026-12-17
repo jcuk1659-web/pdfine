@@ -2861,7 +2861,13 @@ def _ocr_frame_right(
             sat = max(r, g, b) - min(r, g, b)
             if lum < 155 or lum > 235:
                 continue
-            if (b - r) >= 6 and sat <= 55 and abs(r - fr) + abs(g - fg) + abs(b - fb) >= 28:
+            # Real frame is blue-gray; green Growth halos also have b>r — exclude them.
+            if (
+                (b - r) >= 6
+                and b >= g - 2
+                and sat <= 55
+                and abs(r - fr) + abs(g - fg) + abs(b - fb) >= 28
+            ):
                 hits += 1
         if hits >= 2:
             run += 1
@@ -2958,22 +2964,65 @@ def _restore_frame_and_paper(
                 # Intentionally bleached glyph ink — leave white.
                 if olum < 155:
                     continue
-                sat = max(old) - min(old)
+                r, g, b = old
+                sat = max(r, g, b) - min(r, g, b)
                 # Neutral gray anti-alias of English glyphs — never restore.
-                if sat <= 14 and abs(old[2] - old[0]) <= 4:
+                if sat <= 14 and abs(b - r) <= 4:
                     continue
+                # Green ink / halos (Growth line) — must stay bleached.
+                if g > b + 6 and g > r + 6:
+                    continue
+                # Frame: cool blue-gray stroke (blue >= green), not green text.
                 is_frame = (
                     165.0 <= olum <= 230.0
-                    and (old[2] - old[0]) >= 6
+                    and (b - r) >= 6
+                    and b >= g - 2
                     and sat <= 55
                 )
                 # True page paper only (cool tint close to sampled paper).
                 is_paper = (
-                    abs(old[0] - pr) + abs(old[1] - pg) + abs(old[2] - pb) <= 22
-                    and (old[2] - old[0]) >= 2
+                    abs(r - pr) + abs(g - pg) + abs(b - pb) <= 22
+                    and (b - r) >= 2
+                    and b >= g - 2
                 )
                 if is_frame or is_paper:
                     pix.set_pixel(x, y, old)
+
+
+def _wipe_residual_ink(
+    pixmap: pymupdf.Pixmap,
+    bbox: tuple[float, float, float, float],
+    scale: float,
+    fill: tuple[int, int, int],
+    *,
+    max_x: float | None = None,
+) -> None:
+    """Force-fill leftover colored/dark pixels after solid bleach (e.g. green +18%)."""
+
+    x0, y0, x1, y1 = bbox
+    if max_x is not None:
+        x1 = min(x1, max_x)
+    pad_l = 2.0 * scale
+    pad_r = 0.8 * scale
+    pad_y = 1.4 * scale
+    ix0 = max(0, int(x0 * scale - pad_l))
+    iy0 = max(0, int(y0 * scale - pad_y * 0.5))
+    ix1 = min(pixmap.width, int(x1 * scale + pad_r))
+    if max_x is not None:
+        ix1 = min(ix1, max(ix0 + 1, int(max_x * scale)))
+    iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.5))
+    fr, fg, fb = fill
+    fill_lum = 0.299 * fr + 0.587 * fg + 0.114 * fb
+    for y in range(iy0, iy1):
+        for x in range(ix0, ix1):
+            r, g, b = _pixel_rgb(pixmap, x, y)
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            sat = max(r, g, b) - min(r, g, b)
+            # Keep cool frame-like pixels for the later restore pass.
+            if lum >= 165 and (b - r) >= 6 and b >= g - 2 and sat <= 55:
+                continue
+            if lum <= fill_lum - 10 or sat >= 18 or g > r + 12:
+                pixmap.set_pixel(x, y, (fr, fg, fb))
 
 
 def _bleach_dirty_irect(
@@ -3059,6 +3108,8 @@ def _bleach_ocr_bitmaps(
         block.background = None
         dirty.append(_bleach_dirty_irect(bleach, scale, max_x))
         _bleach_pixmap_rect(pix, bleach, scale, fill=local, max_x=max_x)
+        # Second pass: kill leftover green/black anti-alias inside the plate.
+        _wipe_residual_ink(pix, bleach, scale, local, max_x=max_x)
 
     # Safety net: put frame + outer paper back if any white pad still spilled.
     _restore_frame_and_paper(pix, original, paper, dirty)
