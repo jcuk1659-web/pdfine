@@ -2887,57 +2887,29 @@ def _bleach_pixmap_rect(
     bbox: tuple[float, float, float, float],
     scale: float,
     fill: tuple[int, int, int] | None = None,
+    *,
+    max_x: float | None = None,
 ) -> None:
-    """Editor helper: solid fill (layout preview). OCR uses ink-only bleach."""
+    """Solid fill of a PDF-space bbox on the pixmap (exact paper / cell color)."""
 
     x0, y0, x1, y1 = bbox
-    pad_l = 1.2 * scale
-    pad_r = 0.4 * scale
-    pad_y = 0.8 * scale
+    if max_x is not None:
+        x1 = min(x1, max_x)
+    # Small pad so anti-aliased glyph edges disappear; right pad stays tiny.
+    pad_l = 1.6 * scale
+    pad_r = 0.55 * scale
+    pad_y = 1.15 * scale
     ix0 = max(0, int(x0 * scale - pad_l))
-    iy0 = max(0, int(y0 * scale - pad_y * 0.5))
+    iy0 = max(0, int(y0 * scale - pad_y * 0.55))
     ix1 = min(pixmap.width, int(x1 * scale + pad_r))
-    iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.5))
+    if max_x is not None:
+        ix1 = min(ix1, int(max_x * scale))
+    iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.55))
     if ix1 <= ix0 or iy1 <= iy0:
         return
     if fill is None:
         fill = _local_background_from_pixmap(pixmap, bbox, scale)
     pixmap.set_rect(pymupdf.IRect(ix0, iy0, ix1, iy1), fill)
-
-
-def _bleach_ink_glyphs(
-    pixmap: pymupdf.Pixmap,
-    bbox: tuple[float, float, float, float],
-    scale: float,
-    fill: tuple[int, int, int],
-) -> None:
-    """Replace only ink / halo pixels — no solid gray or white plates."""
-
-    x0, y0, x1, y1 = bbox
-    pad = 1.1 * scale
-    ix0 = max(0, int(x0 * scale - pad * 0.35))
-    iy0 = max(0, int(y0 * scale - pad * 0.35))
-    ix1 = min(pixmap.width, int(x1 * scale + pad * 0.45))
-    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.35))
-    if ix1 <= ix0 or iy1 <= iy0:
-        return
-    fr, fg, fb = fill
-    fill_lum = 0.299 * fr + 0.587 * fg + 0.114 * fb
-    for y in range(iy0, iy1):
-        for x in range(ix0, ix1):
-            pixel = _pixel_rgb(pixmap, x, y)
-            r, g, b = pixel
-            lum = 0.299 * r + 0.587 * g + 0.114 * b
-            sat = max(r, g, b) - min(r, g, b)
-            delta = abs(r - fr) + abs(g - fg) + abs(b - fb)
-            if delta < 10:
-                continue
-            # Keep cool light frame / page tint (bluish), not neutral glyph halos.
-            if lum >= 170 and (b - r) >= 5 and sat <= 55:
-                continue
-            # Dark ink, gray anti-alias, or colored ink (e.g. green +18%).
-            if lum <= fill_lum - 8 or sat >= 28:
-                pixmap.set_pixel(x, y, (fr, fg, fb))
 
 
 def _bleach_ocr_bitmaps(
@@ -2981,31 +2953,30 @@ def _bleach_ocr_bitmaps(
         glyph_right = max(x1, gx1)
         top = min(y0, gy0)
         bottom = max(y1, gy1)
-        # Sample fill from the left half of the line (avoids frame pixels).
-        probe = left + max(6.0, (glyph_right - left) * 0.45)
+        # Sample fill from left of glyphs — must match paper/cell exactly.
+        probe = left + max(6.0, (glyph_right - left) * 0.4)
         local = _local_background_from_pixmap(pix, (left, top, probe, bottom), scale)
-        # Only scan past the source glyphs — mid-line hits anti-aliased ink false edges.
-        scan_from = max(left + 12.0, glyph_right + 0.8)
+        # Find right cell wall from inside the line (not from glyph end).
+        scan_from = left + max(18.0, min(80.0, (glyph_right - left) * 0.35))
         cell_right = _ocr_right_inside_fill(
             pix,
             top,
             bottom,
             scan_from,
-            max(desired, glyph_right + 4.0),
+            page.rect.x1 - 8.0,
             scale,
             local,
         )
-        # Extra inset so we never walk onto the right frame stroke.
-        cell_right = max(left + 12.0, cell_right - 2.5)
+        cell_right = max(scan_from, cell_right - 2.0)
         right = min(desired, cell_right)
-        # Ink-only erase of source glyphs — no solid gray/white plate.
-        bleach = (left, top, max(left + 1.0, min(glyph_right + 0.8, cell_right)), bottom)
+        # Solid plate only over source English glyphs (exact local color = invisible).
+        bleach_right = min(glyph_right + 1.2, cell_right)
+        bleach = (left, top, max(left + 1.0, bleach_right), bottom)
         draw = (left, top, max(left + 1.0, right), bottom)
         block.bbox = draw
         block.paint_bbox = draw
-        # No vector cover plate — bitmap ink wipe is enough.
         block.background = None
-        _bleach_ink_glyphs(pix, bleach, scale, local)
+        _bleach_pixmap_rect(pix, bleach, scale, fill=local, max_x=cell_right)
 
     page_rect = page.rect
     page.add_redact_annot(
