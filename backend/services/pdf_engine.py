@@ -1185,19 +1185,39 @@ def _has_cyrillic(text: str) -> bool:
     return any("\u0400" <= char <= "\u04ff" for char in text)
 
 
-def _echoed_source(source: dict[str, str], translated: dict[str, str]) -> bool:
-    """True when a CJK page came back without a Cyrillic translation."""
+def _echoed_source(
+    source: dict[str, str],
+    translated: dict[str, str],
+    *,
+    target_lang: str = "ru",
+) -> bool:
+    """True when the model mostly left source language instead of translating."""
 
+    target = (target_lang or "ru").lower()
     comparable = 0
     echoed = 0
     for key, original in source.items():
-        if not _has_cjk(original):
+        if not _needs_translation(original):
             continue
-        comparable += 1
-        candidate = translated.get(key, "")
-        if not _has_cyrillic(candidate):
-            echoed += 1
-    return comparable >= 3 and echoed / comparable >= 0.7
+        candidate = (translated.get(key) or "").strip()
+        if target == "ru":
+            # English/Latin OCR and CJK both must yield Cyrillic for Russian.
+            if _has_cyrillic(original) and not _has_cjk(original):
+                continue
+            if not (any(ch.isascii() and ch.isalpha() for ch in original) or _has_cjk(original)):
+                continue
+            comparable += 1
+            if not _has_cyrillic(candidate) or _equivalent(original, candidate):
+                echoed += 1
+            continue
+        if _has_cjk(original):
+            comparable += 1
+            if _equivalent(original, candidate) or not candidate:
+                echoed += 1
+    if comparable == 0:
+        return False
+    threshold = 0.5 if comparable <= 4 else 0.7
+    return echoed / comparable >= threshold
 
 
 def _keep_marker(source: str, translated: str) -> str:
@@ -1461,15 +1481,18 @@ def _translated_jobs(
                 target_lang=target_lang,
                 profile=profile,
             )
-            if target_lang.lower() == "ru" and _echoed_source(mapping, translated_map):
+            if _echoed_source(mapping, translated_map, target_lang=target_lang):
                 logger.warning(
-                    "Модель вернула страницу %s без перевода, повторяю запрос",
+                    "Модель вернула страницу %s почти без перевода, повторяю запрос",
                     page_index + 1,
                 )
+                retry_source = source_lang
+                if source_lang.lower() == "auto" and not any(_has_cjk(text) for text in mapping.values()):
+                    retry_source = "en"
                 translated_map = translator.translate_page(
                     mapping,
                     page_number=page_index + 1,
-                    source_lang=source_lang,
+                    source_lang=retry_source,
                     target_lang=target_lang,
                     profile=profile,
                 )
@@ -1723,8 +1746,11 @@ def _chat_payload(
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
             "Translate ordinary English words around a brand; keep the brand token itself. "
+            "Do not leave English invoice/UI labels untranslated when the target is Russian. "
             'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
             'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
+            'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
+            'Example: "Order date: 12 March 2024" -> "Дата заказа: 12 марта 2024". '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     else:
@@ -1737,8 +1763,11 @@ def _chat_payload(
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
             "Translate ordinary English words around a brand; keep the brand token itself. "
+            "Do not leave English invoice/UI labels untranslated when the target is Russian. "
             'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
             'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
+            'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
+            'Example: "Order date: 12 March 2024" -> "Дата заказа: 12 марта 2024". '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
