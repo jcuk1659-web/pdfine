@@ -775,10 +775,11 @@ def _ocr_image_text_blocks(
         if not images and native_letters >= 12:
             continue
         try:
+            # Higher DPI catches large display titles like «INVOICE».
             textpage = page.get_textpage_ocr(
                 flags=0,
                 language=tess_lang,
-                dpi=200,
+                dpi=280,
                 full=True,
             )
             raw = page.get_text("dict", flags=flags, sort=True, textpage=textpage)
@@ -786,38 +787,185 @@ def _ocr_image_text_blocks(
             logger.warning("OCR страницы %s не удался: %s", page_index + 1, exc)
             continue
 
+        page_found: list[TextBlock] = []
         grid = ( [], [])
         for block in raw.get("blocks") or []:
             if int(block.get("type", 0)) != 0:
                 continue
             for extracted in _blocks_from_dict(page, page_index, block, grid):
-                if not _needs_translation(extracted.text):
-                    continue
-                if any(_rects_overlap(extracted.bbox, other.bbox) for other in native):
-                    continue
-                if any(_rects_overlap(extracted.bbox, other.bbox) for other in found if other.page_index == page_index):
-                    continue
-                # Opaque plate over the bitmap glyphs, then draw the translation.
-                x0, y0, x1, y1 = extracted.bbox
-                pad = max(3.0, (extracted.font_size or 11.0) * 0.2)
-                wide = min(page.rect.x1 - 28.0, max(x1 + pad * 4, x0 + max(80.0, (x1 - x0) * 1.35)))
-                cover_box = (
-                    max(page.rect.x0 + 8.0, x0 - pad),
-                    max(page.rect.y0 + 8.0, y0 - pad * 0.5),
-                    wide,
-                    min(page.rect.y1 - 8.0, y1 + pad * 0.6),
-                )
-                found.append(
-                    replace(
-                        extracted,
-                        bbox=cover_box,
-                        paint_bbox=cover_box,
-                        background=(1.0, 1.0, 1.0),
-                        single_line=True,
-                        cover_source=True,
-                    )
-                )
+                refined = _finalize_ocr_block(page, extracted, native, page_found)
+                if refined is not None:
+                    page_found.append(refined)
+
+        # Word pass picks up titles the dict path sometimes drops.
+        for extracted in _ocr_blocks_from_words(page, page_index, textpage):
+            refined = _finalize_ocr_block(page, extracted, native, page_found)
+            if refined is not None:
+                page_found.append(refined)
+
+        found.extend(page_found)
     return found
+
+
+def _ocr_blocks_from_words(
+    page: pymupdf.Page,
+    page_index: int,
+    textpage: object,
+) -> list[TextBlock]:
+    """Build line blocks from OCR words — recovers sparse large titles."""
+
+    try:
+        words = page.get_text("words", textpage=textpage)
+    except TypeError:
+        try:
+            words = page.get_text("words")
+        except Exception:
+            return []
+    except Exception:
+        return []
+
+    by_line: dict[tuple[int, int], list[tuple[float, float, float, float, str]]] = defaultdict(list)
+    for word in words or []:
+        if not word or len(word) < 7:
+            continue
+        x0, y0, x1, y1 = float(word[0]), float(word[1]), float(word[2]), float(word[3])
+        token = str(word[4] or "").strip()
+        if not token:
+            continue
+        block_no, line_no = int(word[5]), int(word[6])
+        by_line[(block_no, line_no)].append((x0, y0, x1, y1, token))
+
+    built: list[TextBlock] = []
+    for _key, parts in sorted(by_line.items(), key=lambda item: (item[1][0][1], item[1][0][0])):
+        ordered = sorted(parts, key=lambda part: part[0])
+        text = " ".join(part[4] for part in ordered).strip()
+        if not _needs_translation(text):
+            continue
+        x0 = min(part[0] for part in ordered)
+        y0 = min(part[1] for part in ordered)
+        x1 = max(part[2] for part in ordered)
+        y1 = max(part[3] for part in ordered)
+        bbox = (x0, y0, x1, y1)
+        height = max(1.0, y1 - y0)
+        size = _ocr_font_size_from_bbox(bbox, height * 0.72)
+        color = _sample_ink_color(page, bbox)
+        built.append(
+            TextBlock(
+                page_index=page_index,
+                bbox=bbox,
+                text=text,
+                font_size=size,
+                color=color,
+                bold=_ocr_looks_bold(text, height),
+                align=_ALIGN_LEFT,
+                single_line=True,
+                background=None,
+                in_table=False,
+            )
+        )
+    return built
+
+
+def _finalize_ocr_block(
+    page: pymupdf.Page,
+    extracted: TextBlock,
+    native: list[TextBlock],
+    already: list[TextBlock],
+) -> TextBlock | None:
+    """Drop overlaps, restore ink color / display size, widen cover plate."""
+
+    if not _needs_translation(extracted.text):
+        return None
+    if any(_rects_overlap(extracted.bbox, other.bbox) for other in native):
+        return None
+    if any(_rects_overlap(extracted.bbox, other.bbox) for other in already):
+        return None
+
+    x0, y0, x1, y1 = extracted.bbox
+    size = _ocr_font_size_from_bbox(extracted.bbox, extracted.font_size)
+    color = _sample_ink_color(page, extracted.bbox)
+    # Fall back to OCR span color when sampling fails (near-black page noise).
+    if color == (0.0, 0.0, 0.0) and extracted.color != (0.0, 0.0, 0.0):
+        color = extracted.color
+    pad = max(3.0, size * 0.2)
+    wide = min(page.rect.x1 - 28.0, max(x1 + pad * 4, x0 + max(80.0, (x1 - x0) * 1.35)))
+    cover_box = (
+        max(page.rect.x0 + 8.0, x0 - pad),
+        max(page.rect.y0 + 8.0, y0 - pad * 0.5),
+        wide,
+        min(page.rect.y1 - 8.0, y1 + pad * 0.6),
+    )
+    return replace(
+        extracted,
+        bbox=cover_box,
+        paint_bbox=cover_box,
+        font_size=size,
+        color=color,
+        bold=extracted.bold or _ocr_looks_bold(extracted.text, y1 - y0),
+        background=(1.0, 1.0, 1.0),
+        single_line=True,
+        cover_source=True,
+    )
+
+
+def _ocr_font_size_from_bbox(
+    bbox: tuple[float, float, float, float],
+    span_size: float,
+) -> float:
+    """Prefer glyph box height for display titles; OCR span size is often low."""
+
+    height = max(1.0, bbox[3] - bbox[1])
+    from_box = height * 0.72
+    if span_size < 4:
+        return max(11.0, min(from_box, 48.0))
+    if from_box >= span_size * 1.35:
+        return max(span_size, min(from_box, span_size * 2.8, 52.0))
+    return max(span_size, min(from_box * 0.95, 48.0))
+
+
+def _ocr_looks_bold(text: str, line_height: float) -> bool:
+    compact = text.strip()
+    if line_height >= 22:
+        return True
+    if compact.isupper() and 2 <= len(compact) <= 24 and " " not in compact.strip():
+        return True
+    return False
+
+
+def _sample_ink_color(
+    page: pymupdf.Page,
+    bbox: tuple[float, float, float, float],
+) -> tuple[float, float, float]:
+    """Dominant non-background ink in a bbox (keeps green «+18%» etc.)."""
+
+    rect = pymupdf.Rect(bbox) & page.rect
+    if rect.width < 2 or rect.height < 2:
+        return (0.0, 0.0, 0.0)
+    try:
+        pixmap = page.get_pixmap(clip=rect, matrix=pymupdf.Matrix(2, 2), alpha=False)
+    except (RuntimeError, ValueError):
+        return (0.0, 0.0, 0.0)
+    pixels = [_pixel_rgb(pixmap, x, y) for y in range(pixmap.height) for x in range(pixmap.width)]
+    if not pixels:
+        return (0.0, 0.0, 0.0)
+    background = Counter(_quantize(pixel) for pixel in pixels).most_common(1)[0][0]
+    ink: list[tuple[int, int, int]] = []
+    for pixel in pixels:
+        if sum(abs(left - right) for left, right in zip(pixel, background)) >= 40:
+            ink.append(pixel)
+    if not ink:
+        return (0.0, 0.0, 0.0)
+    # Anti-aliased edges inflate gray "ink"; prefer true chroma when present.
+    chromatic = [pixel for pixel in ink if max(pixel) - min(pixel) >= 28]
+    use_chroma = len(chromatic) >= 80 or (
+        chromatic and len(chromatic) / max(len(ink), 1) >= 0.04
+    )
+    chosen = chromatic if use_chroma else ink
+    return (
+        sum(pixel[0] for pixel in chosen) / len(chosen) / 255.0,
+        sum(pixel[1] for pixel in chosen) / len(chosen) / 255.0,
+        sum(pixel[2] for pixel in chosen) / len(chosen) / 255.0,
+    )
 
 
 def _table_grid(page: pymupdf.Page) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
