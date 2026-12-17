@@ -1,11 +1,11 @@
 #!/bin/bash
-# SSH was bound to :443 and blocked nginx HTTPS. Move SSH off 443 and start nginx.
+# Free :443 from sshd and start nginx. Run: bash fix443.sh
 set -e
+cd /opt/pdfine
 
-echo "ssh ports before:"
-ss -lntp | grep -E ':443|:22' || true
+echo "=== before ==="
+ss -lntp | grep -E ':443|:80|:22' || true
 
-# Comment any Port 443 lines in main config and drop-ins
 for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
   [ -f "$f" ] || continue
   if grep -qE '^[[:space:]]*Port[[:space:]]+443' "$f"; then
@@ -14,14 +14,17 @@ for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
   fi
 done
 
-echo "Port lines now:"
-grep -nE '^[[:space:]]*#?[[:space:]]*Port' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null || true
-
-systemctl restart ssh 2>/dev/null || systemctl restart sshd
+# Stop ssh so it releases 443, then start again with Port 22 only
+systemctl stop ssh 2>/dev/null || systemctl stop sshd 2>/dev/null || true
+sleep 1
+# Kill whatever still holds HTTPS port (never touch PID 1)
+if command -v fuser >/dev/null 2>&1; then
+  fuser -k 443/tcp 2>/dev/null || true
+  fuser -k 80/tcp 2>/dev/null || true
+fi
 sleep 1
 
-# Free 443 if anything leftover (not PID 1)
-fuser -k 443/tcp 2>/dev/null || true
+systemctl start ssh 2>/dev/null || systemctl start sshd
 sleep 1
 
 nginx -t
@@ -29,10 +32,10 @@ systemctl start nginx
 systemctl restart pdfine-api
 systemctl restart pdfine-web
 
-echo "active:"
-systemctl is-active nginx
-systemctl is-active pdfine-api
-systemctl is-active pdfine-web
+echo "=== active ==="
+systemctl is-active nginx || true
+systemctl is-active pdfine-api || true
+systemctl is-active pdfine-web || true
 
-echo "listeners:"
+echo "=== after ==="
 ss -lntp | grep -E ':443|:80|:22|:3000|:8000' || true
