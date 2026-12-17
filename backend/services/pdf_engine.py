@@ -2750,29 +2750,39 @@ def _local_background_from_pixmap(
     bbox: tuple[float, float, float, float],
     scale: float,
 ) -> tuple[int, int, int]:
-    """Paper color next to a line — page corner gray must not paint inside white cells."""
+    """Average light paper near a line so plates match cell/page (not flat gray)."""
 
     x0, y0, x1, y1 = bbox
     ix0 = max(0, int(x0 * scale))
     iy0 = max(0, int(y0 * scale))
-    ix1 = min(pixmap.width, int(x1 * scale))
-    iy1 = min(pixmap.height, int(y1 * scale))
-    if ix1 <= ix0 or iy1 <= iy0:
+    ix1 = min(pixmap.width, max(ix0 + 1, int(x1 * scale)))
+    iy1 = min(pixmap.height, max(iy0 + 1, int(y1 * scale)))
+    samples: list[tuple[int, int, int]] = []
+    mid_y = (iy0 + iy1) // 2
+    mid_x = (ix0 + ix1) // 2
+    coords: list[tuple[int, int]] = []
+    for dx in range(-8, 9, 2):
+        coords.append((max(0, ix0 - 5), max(0, min(pixmap.height - 1, mid_y + dx))))
+        coords.append((min(pixmap.width - 1, ix1 + 4), max(0, min(pixmap.height - 1, mid_y + dx))))
+    for dy in (-5, -3, -1, 1, 3, 5):
+        coords.append((max(0, mid_x), max(0, min(pixmap.height - 1, iy0 + dy))))
+        coords.append((max(0, mid_x), max(0, min(pixmap.height - 1, iy1 + dy))))
+    # Dense scan of a strip left of the line (usually pure paper / cell fill).
+    for y in range(max(0, iy0 - 2), min(pixmap.height, iy1 + 3), 2):
+        for x in range(max(0, ix0 - 10), max(0, ix0 - 2), 2):
+            coords.append((x, y))
+    for x, y in coords:
+        pixel = _pixel_rgb(pixmap, x, y)
+        luminance = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
+        if luminance >= 215:
+            samples.append(pixel)
+    if not samples:
         return (245, 247, 250)
-    ring: list[tuple[int, int, int]] = []
-    # Sample a halo just outside the glyph box (left/right/above/below).
-    for x, y in (
-        (max(0, ix0 - 3), max(0, (iy0 + iy1) // 2)),
-        (min(pixmap.width - 1, ix1 + 2), max(0, (iy0 + iy1) // 2)),
-        (max(0, (ix0 + ix1) // 2), max(0, iy0 - 3)),
-        (max(0, (ix0 + ix1) // 2), min(pixmap.height - 1, iy1 + 2)),
-        (max(0, ix0 - 2), max(0, iy0 - 2)),
-        (min(pixmap.width - 1, ix1 + 1), max(0, iy0 - 2)),
-    ):
-        ring.append(_quantize(_pixel_rgb(pixmap, x, y)))
-    if not ring:
-        return (245, 247, 250)
-    return Counter(ring).most_common(1)[0][0]
+    return (
+        int(round(sum(pixel[0] for pixel in samples) / len(samples))),
+        int(round(sum(pixel[1] for pixel in samples) / len(samples))),
+        int(round(sum(pixel[2] for pixel in samples) / len(samples))),
+    )
 
 
 def _bleach_pixmap_rect(
@@ -2784,11 +2794,13 @@ def _bleach_pixmap_rect(
     """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
 
     x0, y0, x1, y1 = bbox
-    pad = 1.2 * scale
-    ix0 = max(0, int(x0 * scale - pad))
-    iy0 = max(0, int(y0 * scale - pad * 0.3))
-    ix1 = min(pixmap.width, int(x1 * scale + pad))
-    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.35))
+    # Generous pad so English bitmap glyphs are fully covered (no ghosting).
+    pad_x = 2.2 * scale
+    pad_y = 1.6 * scale
+    ix0 = max(0, int(x0 * scale - pad_x))
+    iy0 = max(0, int(y0 * scale - pad_y * 0.55))
+    ix1 = min(pixmap.width, int(x1 * scale + pad_x))
+    iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.55))
     if ix1 <= ix0 or iy1 <= iy0:
         return
     if fill is None:
@@ -2823,20 +2835,29 @@ def _bleach_ocr_bitmaps(
         return
 
     for block, text in ocr_jobs:
+        glyph = block.paint_bbox or block.bbox
         x0, y0, x1, y1 = block.bbox
+        gx0, gy0, gx1, gy1 = glyph
         size = block.font_size if block.font_size > 0 else 11.0
         if fonts is not None:
             face = fonts.bold if block.bold else fonts.regular
-            needed = face.text_length(text, size) + 3.0
+            needed = face.text_length(text, size) + 4.0
         else:
             needed = max(x1 - x0, len(text) * size * 0.55)
-        right = min(page.rect.x1 - 8.0, max(x1, x0 + needed))
-        tight = (x0, y0, right, y1)
-        local = _local_background_from_pixmap(pix, tight, scale)
-        block.bbox = tight
-        block.paint_bbox = tight
+        right = min(page.rect.x1 - 8.0, max(x1, gx1, x0 + needed))
+        # Union of source glyphs + room for longer Cyrillic — then bleach that.
+        bleach = (
+            min(x0, gx0),
+            min(y0, gy0),
+            right,
+            max(y1, gy1),
+        )
+        local = _local_background_from_pixmap(pix, bleach, scale)
+        draw = (x0, min(y0, gy0), right, max(y1, gy1))
+        block.bbox = draw
+        block.paint_bbox = draw
         block.background = (local[0] / 255.0, local[1] / 255.0, local[2] / 255.0)
-        _bleach_pixmap_rect(pix, tight, scale, fill=local)
+        _bleach_pixmap_rect(pix, bleach, scale, fill=local)
 
     page_rect = page.rect
     page.add_redact_annot(
