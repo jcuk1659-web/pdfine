@@ -1,41 +1,66 @@
 #!/bin/bash
-# Free :443 from sshd and start nginx. Run: bash fix443.sh
+# Force SSH off :443, then start nginx. Safe from VNC (not SSH).
 set -e
 cd /opt/pdfine
 
-echo "=== before ==="
-ss -lntp | grep -E ':443|:80|:22' || true
+echo "=== ssh config mentions of 443 ==="
+grep -rnE 'Port|ListenAddress|443' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/ 2>/dev/null || true
 
+# Strip any Port 443 (active or already commented variants we re-enable by mistake)
 for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
   [ -f "$f" ] || continue
-  if grep -qE '^[[:space:]]*Port[[:space:]]+443' "$f"; then
-    sed -i -E 's/^([[:space:]]*)Port[[:space:]]+443/\1# Port 443 (disabled for nginx)/' "$f"
-    echo "updated $f"
-  fi
+  # delete lines that set Port 443 (commented or not)
+  sed -i -E '/^[[:space:]]*#?[[:space:]]*Port[[:space:]]+443/d' "$f"
 done
 
-# Stop ssh so it releases 443, then start again with Port 22 only
-systemctl stop ssh 2>/dev/null || systemctl stop sshd 2>/dev/null || true
-sleep 1
-# Kill whatever still holds HTTPS port (never touch PID 1)
-if command -v fuser >/dev/null 2>&1; then
-  fuser -k 443/tcp 2>/dev/null || true
-  fuser -k 80/tcp 2>/dev/null || true
+# Ensure only Port 22 remains
+if ! grep -qE '^[[:space:]]*Port[[:space:]]+22' /etc/ssh/sshd_config; then
+  printf '\nPort 22\n' >> /etc/ssh/sshd_config
 fi
+
+echo "=== Port lines after edit ==="
+grep -nE '^[[:space:]]*Port' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null || true
+
+echo "=== effective sshd ports ==="
+sshd -T 2>/dev/null | grep -i '^port' || true
+
+echo "=== stopping ssh ==="
+systemctl stop ssh.socket 2>/dev/null || true
+systemctl stop ssh 2>/dev/null || true
+systemctl stop sshd.socket 2>/dev/null || true
+systemctl stop sshd 2>/dev/null || true
+killall sshd 2>/dev/null || true
+sleep 2
+
+echo "=== kill holders of 443/80 ==="
+fuser -k 443/tcp 2>/dev/null || true
+fuser -k 80/tcp 2>/dev/null || true
 sleep 1
 
+echo "=== listeners mid ==="
+ss -lntp | grep -E ':443|:80|:22' || echo "(none on 22/80/443)"
+
+echo "=== start ssh ==="
 systemctl start ssh 2>/dev/null || systemctl start sshd
 sleep 1
+
+echo "=== effective ports after start ==="
+sshd -T 2>/dev/null | grep -i '^port' || true
+ss -lntp | grep -E ':443|:22' || true
+
+if ss -lntp | grep -q ':443'; then
+  echo "ERROR: something still on 443:"
+  ss -lntp | grep ':443'
+  exit 1
+fi
 
 nginx -t
 systemctl start nginx
 systemctl restart pdfine-api
 systemctl restart pdfine-web
 
-echo "=== active ==="
-systemctl is-active nginx || true
-systemctl is-active pdfine-api || true
-systemctl is-active pdfine-web || true
-
-echo "=== after ==="
+echo "=== done ==="
+systemctl is-active nginx
+systemctl is-active pdfine-api
+systemctl is-active pdfine-web
 ss -lntp | grep -E ':443|:80|:22|:3000|:8000' || true
