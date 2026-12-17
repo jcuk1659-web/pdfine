@@ -1939,7 +1939,9 @@ def _plain_paper(block: TextBlock) -> bool:
 def _column_groups(blocks: list[TextBlock]) -> list[list[TextBlock]]:
     """Stack body lines that share a column, a face and a size."""
 
-    items = [block for block in blocks if not block.in_table]
+    # OCR overlays keep their own cover plates — column reflow stacked them
+    # and left English bitmap glyphs showing through.
+    items = [block for block in blocks if not block.in_table and not block.cover_source]
     items.sort(key=lambda block: (block.bbox[1], block.bbox[0]))
     groups: list[list[TextBlock]] = []
     for block in items:
@@ -2211,7 +2213,9 @@ def _draw_block(
     rect = pymupdf.Rect(block.bbox) & page.rect
     if rect.is_empty:
         return
-    if paint:
+    # OCR plates must run even when the caller already painted once — otherwise
+    # English stays in the bitmap and doubles under the new glyphs.
+    if paint or block.cover_source:
         _paint_background(page, block)
     pad_left = 1.2 if rect.width > 8 else 0.0
     pad_right = _TABLE_PAD_RIGHT if block.in_table and rect.width > 12 else (1.2 if rect.width > 8 else 0.0)
@@ -2311,21 +2315,28 @@ def _draw_block(
 def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
     if block.background is None and not block.cover_source:
         return
-    rect = pymupdf.Rect(block.paint_bbox or block.bbox) & page.rect
+    # Prefer draw bbox for OCR: paint_bbox can stay tight while Russian needs width.
+    base = block.bbox if block.cover_source else (block.paint_bbox or block.bbox)
+    rect = pymupdf.Rect(base) & page.rect
     if rect.is_empty:
         return
     if block.cover_source:
-        # Cover bitmap glyphs under OCR text — inset would leave English visible.
-        cover = rect
+        pad = max(2.0, (block.font_size or 11.0) * 0.15)
+        cover = pymupdf.Rect(
+            rect.x0 - pad,
+            rect.y0 - pad * 0.35,
+            rect.x1 + pad,
+            rect.y1 + pad * 0.45,
+        ) & page.rect
+        _stamp_opaque_white(page, cover)
+        return
+    inset = 0.9
+    cover = pymupdf.Rect(rect.x0 + inset, rect.y0 + inset, rect.x1 - inset, rect.y1 - inset)
+    if cover.width < 1 or cover.height < 1 or cover.is_empty:
+        return
+    fill = block.background or (1.0, 1.0, 1.0)
+    if all(channel >= 0.9 for channel in fill):
         fill = (1.0, 1.0, 1.0)
-    else:
-        inset = 0.9
-        cover = pymupdf.Rect(rect.x0 + inset, rect.y0 + inset, rect.x1 - inset, rect.y1 - inset)
-        if cover.width < 1 or cover.height < 1 or cover.is_empty:
-            return
-        fill = block.background or (1.0, 1.0, 1.0)
-        if all(channel >= 0.9 for channel in fill):
-            fill = (1.0, 1.0, 1.0)
     page.draw_rect(
         cover,
         color=fill,
@@ -2333,6 +2344,22 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
         width=0,
         overlay=True,
     )
+
+
+def _stamp_opaque_white(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
+    """Hide bitmap glyphs under OCR text. draw_rect alone can sit under XObject images."""
+
+    if rect.is_empty or rect.width < 1 or rect.height < 1:
+        return
+    page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), width=0, overlay=True)
+    width = max(1, int(rect.width * 2))
+    height = max(1, int(rect.height * 2))
+    pix = pymupdf.Pixmap(pymupdf.csRGB, width, height, 1)
+    try:
+        pix.set_rect(pix.irect, (255, 255, 255))
+        page.insert_image(rect, pixmap=pix, overlay=True)
+    finally:
+        pix = None
 
 
 def _ascender(font: pymupdf.Font) -> float:
