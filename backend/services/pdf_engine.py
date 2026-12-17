@@ -998,7 +998,6 @@ def _finalize_ocr_block(
         min(page.rect.x1 - 8.0, x1 + pad * 1.8),
         min(page.rect.y1 - 8.0, y1 + pad * 0.45),
     )
-    paper = _page_background_rgb(page)
     return replace(
         extracted,
         bbox=cover_box,
@@ -1006,7 +1005,8 @@ def _finalize_ocr_block(
         font_size=size,
         color=color,
         bold=extracted.bold or _ocr_looks_bold(extracted.text, y1 - y0),
-        background=(paper[0] / 255.0, paper[1] / 255.0, paper[2] / 255.0),
+        # Real plate color is sampled per-line during bleach (cell vs page paper).
+        background=None,
         single_line=True,
         cover_source=True,
     )
@@ -2745,6 +2745,36 @@ def _page_background_rgb(page: pymupdf.Page) -> tuple[int, int, int]:
     return Counter(samples).most_common(1)[0][0]
 
 
+def _local_background_from_pixmap(
+    pixmap: pymupdf.Pixmap,
+    bbox: tuple[float, float, float, float],
+    scale: float,
+) -> tuple[int, int, int]:
+    """Paper color next to a line — page corner gray must not paint inside white cells."""
+
+    x0, y0, x1, y1 = bbox
+    ix0 = max(0, int(x0 * scale))
+    iy0 = max(0, int(y0 * scale))
+    ix1 = min(pixmap.width, int(x1 * scale))
+    iy1 = min(pixmap.height, int(y1 * scale))
+    if ix1 <= ix0 or iy1 <= iy0:
+        return (245, 247, 250)
+    ring: list[tuple[int, int, int]] = []
+    # Sample a halo just outside the glyph box (left/right/above/below).
+    for x, y in (
+        (max(0, ix0 - 3), max(0, (iy0 + iy1) // 2)),
+        (min(pixmap.width - 1, ix1 + 2), max(0, (iy0 + iy1) // 2)),
+        (max(0, (ix0 + ix1) // 2), max(0, iy0 - 3)),
+        (max(0, (ix0 + ix1) // 2), min(pixmap.height - 1, iy1 + 2)),
+        (max(0, ix0 - 2), max(0, iy0 - 2)),
+        (min(pixmap.width - 1, ix1 + 1), max(0, iy0 - 2)),
+    ):
+        ring.append(_quantize(_pixel_rgb(pixmap, x, y)))
+    if not ring:
+        return (245, 247, 250)
+    return Counter(ring).most_common(1)[0][0]
+
+
 def _bleach_pixmap_rect(
     pixmap: pymupdf.Pixmap,
     bbox: tuple[float, float, float, float],
@@ -2754,21 +2784,15 @@ def _bleach_pixmap_rect(
     """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
 
     x0, y0, x1, y1 = bbox
-    pad = 1.5 * scale
+    pad = 1.2 * scale
     ix0 = max(0, int(x0 * scale - pad))
-    iy0 = max(0, int(y0 * scale - pad * 0.35))
+    iy0 = max(0, int(y0 * scale - pad * 0.3))
     ix1 = min(pixmap.width, int(x1 * scale + pad))
-    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.4))
+    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.35))
     if ix1 <= ix0 or iy1 <= iy0:
         return
     if fill is None:
-        sample_x = min(pixmap.width - 1, max(0, ix0 - 2))
-        sample_y = min(pixmap.height - 1, max(0, iy0 - 2))
-        try:
-            color = pixmap.pixel(sample_x, sample_y)
-            fill = (int(color[0]), int(color[1]), int(color[2])) if len(color) >= 3 else (245, 247, 250)
-        except Exception:
-            fill = (245, 247, 250)
+        fill = _local_background_from_pixmap(pixmap, bbox, scale)
     pixmap.set_rect(pymupdf.IRect(ix0, iy0, ix1, iy1), fill)
 
 
@@ -2777,7 +2801,7 @@ def _bleach_ocr_bitmaps(
     ocr_jobs: list[tuple[TextBlock, str]],
     fonts: _FontAssets | None = None,
 ) -> None:
-    """Rasterize the page, cover OCR lines with paper color, replace the image.
+    """Rasterize the page, cover OCR lines with local paper color, replace the image.
 
     Vector overlays sit under full-page XObject images, so stamps looked like a
     no-op and English doubled under the new text layer.
@@ -2785,7 +2809,8 @@ def _bleach_ocr_bitmaps(
 
     if not ocr_jobs:
         return
-    scale = 2.0
+    # 3x keeps the rebuilt page sharper than 2x (less "мыло").
+    scale = 3.0
     mat = pymupdf.Matrix(scale, scale)
     paper = _page_background_rgb(page)
     try:
@@ -2807,9 +2832,11 @@ def _bleach_ocr_bitmaps(
             needed = max(x1 - x0, len(text) * size * 0.55)
         right = min(page.rect.x1 - 8.0, max(x1, x0 + needed))
         tight = (x0, y0, right, y1)
+        local = _local_background_from_pixmap(pix, tight, scale)
         block.bbox = tight
         block.paint_bbox = tight
-        _bleach_pixmap_rect(pix, tight, scale, fill=paper)
+        block.background = (local[0] / 255.0, local[1] / 255.0, local[2] / 255.0)
+        _bleach_pixmap_rect(pix, tight, scale, fill=local)
 
     page_rect = page.rect
     page.add_redact_annot(
