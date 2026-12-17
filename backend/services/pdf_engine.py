@@ -995,13 +995,13 @@ def _finalize_ocr_block(
     # Fall back to OCR span color when sampling fails (near-black page noise).
     if color == (0.0, 0.0, 0.0) and extracted.color != (0.0, 0.0, 0.0):
         color = extracted.color
-    # Tight to glyphs — ink bleach does not need wide cover plates.
-    pad = max(1.0, size * 0.06)
+    # Same plate sizing as the known-good OCR pass (covers English tails).
+    pad = max(2.0, size * 0.12)
     cover_box = (
         max(page.rect.x0 + 8.0, x0 - pad),
-        max(page.rect.y0 + 8.0, y0 - pad * 0.25),
-        min(page.rect.x1 - 8.0, x1 + pad * 0.35),
-        min(page.rect.y1 - 8.0, y1 + pad * 0.3),
+        max(page.rect.y0 + 8.0, y0 - pad * 0.4),
+        min(page.rect.x1 - 8.0, x1 + pad * 1.8),
+        min(page.rect.y1 - 8.0, y1 + pad * 0.45),
     )
     return replace(
         extracted,
@@ -2793,7 +2793,7 @@ def _local_background_from_pixmap(
     bbox: tuple[float, float, float, float],
     scale: float,
 ) -> tuple[int, int, int]:
-    """Most common light paper near a line (mode, not muddy average)."""
+    """Average light paper near a line so plates match cell/page."""
 
     x0, y0, x1, y1 = bbox
     ix0 = max(0, int(x0 * scale))
@@ -2802,84 +2802,29 @@ def _local_background_from_pixmap(
     iy1 = min(pixmap.height, max(iy0 + 1, int(y1 * scale)))
     samples: list[tuple[int, int, int]] = []
     mid_y = (iy0 + iy1) // 2
+    mid_x = (ix0 + ix1) // 2
     coords: list[tuple[int, int]] = []
-    # Prefer a strip left of the glyphs — usually pure cell / page paper.
-    for y in range(max(0, iy0 - 2), min(pixmap.height, iy1 + 3), 1):
-        for x in range(max(0, ix0 - 14), max(0, ix0 - 2), 1):
+    for dx in range(-8, 9, 2):
+        coords.append((max(0, ix0 - 5), max(0, min(pixmap.height - 1, mid_y + dx))))
+        coords.append((min(pixmap.width - 1, ix1 + 4), max(0, min(pixmap.height - 1, mid_y + dx))))
+    for dy in (-5, -3, -1, 1, 3, 5):
+        coords.append((max(0, mid_x), max(0, min(pixmap.height - 1, iy0 + dy))))
+        coords.append((max(0, mid_x), max(0, min(pixmap.height - 1, iy1 + dy))))
+    for y in range(max(0, iy0 - 2), min(pixmap.height, iy1 + 3), 2):
+        for x in range(max(0, ix0 - 10), max(0, ix0 - 2), 2):
             coords.append((x, y))
-    for dx in range(-6, 7, 2):
-        coords.append((max(0, ix0 - 4), max(0, min(pixmap.height - 1, mid_y + dx))))
     for x, y in coords:
         pixel = _pixel_rgb(pixmap, x, y)
         luminance = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
-        sat = max(pixel) - min(pixel)
-        if luminance >= 220 and sat <= 55:
+        if luminance >= 215:
             samples.append(pixel)
     if not samples:
         return (245, 247, 250)
-    # Quantize lightly so near-identical paper merges, then take the mode.
-    ranked = Counter(_quantize(pixel) for pixel in samples).most_common(1)[0][0]
-    # Return an unquantized average of samples that match that bucket.
-    matched = [
-        pixel
-        for pixel in samples
-        if _quantize(pixel) == ranked
-    ]
     return (
-        int(round(sum(pixel[0] for pixel in matched) / len(matched))),
-        int(round(sum(pixel[1] for pixel in matched) / len(matched))),
-        int(round(sum(pixel[2] for pixel in matched) / len(matched))),
+        int(round(sum(pixel[0] for pixel in samples) / len(samples))),
+        int(round(sum(pixel[1] for pixel in samples) / len(samples))),
+        int(round(sum(pixel[2] for pixel in samples) / len(samples))),
     )
-
-
-def _ocr_right_inside_fill(
-    pixmap: pymupdf.Pixmap,
-    y0: float,
-    y1: float,
-    start_x: float,
-    limit_x: float,
-    scale: float,
-    fill: tuple[int, int, int],
-) -> float:
-    """Clamp bleach before leaving cell fill (light frame or page paper)."""
-
-    if limit_x <= start_x:
-        return start_x
-    iy0 = max(0, int(y0 * scale))
-    iy1 = min(pixmap.height, max(iy0 + 1, int(y1 * scale)))
-    mid_y = (iy0 + iy1) // 2
-    x = max(0, int(start_x * scale))
-    end = min(pixmap.width - 1, int(limit_x * scale))
-    edge_run = 0
-    need = max(2, int(round(0.55 * scale)))
-    step = max(1, int(round(0.25 * scale)))
-    fr, fg, fb = fill
-    while x <= end:
-        edge = 0
-        dark = 0
-        for dy in (-5, -3, -1, 1, 3, 5):
-            yy = max(0, min(pixmap.height - 1, mid_y + dy))
-            pixel = _pixel_rgb(pixmap, x, yy)
-            delta = (
-                abs(pixel[0] - fr) + abs(pixel[1] - fg) + abs(pixel[2] - fb)
-            )
-            lum = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
-            if lum < 140:
-                dark += 1
-            elif delta >= 36:
-                edge += 1
-        if dark >= 1:
-            # Still over glyph ink / halo — keep going.
-            edge_run = 0
-        elif edge >= 3:
-            edge_run += 1
-            if edge_run >= need:
-                # Keep a hair inside the cell so the frame stroke survives.
-                return max(start_x, (x / scale) - 1.5)
-        else:
-            edge_run = 0
-        x += step
-    return limit_x
 
 
 def _bleach_pixmap_rect(
@@ -2887,23 +2832,16 @@ def _bleach_pixmap_rect(
     bbox: tuple[float, float, float, float],
     scale: float,
     fill: tuple[int, int, int] | None = None,
-    *,
-    max_x: float | None = None,
 ) -> None:
-    """Solid fill of a PDF-space bbox on the pixmap (exact paper / cell color)."""
+    """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
 
     x0, y0, x1, y1 = bbox
-    if max_x is not None:
-        x1 = min(x1, max_x)
-    # Small pad so anti-aliased glyph edges disappear; right pad stays tiny.
-    pad_l = 1.6 * scale
-    pad_r = 0.55 * scale
-    pad_y = 1.15 * scale
-    ix0 = max(0, int(x0 * scale - pad_l))
+    # Generous pad so English bitmap glyphs are fully covered (no ghosting).
+    pad_x = 2.2 * scale
+    pad_y = 1.6 * scale
+    ix0 = max(0, int(x0 * scale - pad_x))
     iy0 = max(0, int(y0 * scale - pad_y * 0.55))
-    ix1 = min(pixmap.width, int(x1 * scale + pad_r))
-    if max_x is not None:
-        ix1 = min(ix1, int(max_x * scale))
+    ix1 = min(pixmap.width, int(x1 * scale + pad_x))
     iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.55))
     if ix1 <= ix0 or iy1 <= iy0:
         return
@@ -2948,35 +2886,21 @@ def _bleach_ocr_bitmaps(
             needed = face.text_length(text, size) + 4.0
         else:
             needed = max(x1 - x0, len(text) * size * 0.55)
-        desired = min(page.rect.x1 - 8.0, max(x1, gx1, x0 + needed))
         left = min(x0, gx0)
-        glyph_right = max(x1, gx1)
         top = min(y0, gy0)
         bottom = max(y1, gy1)
-        # Sample fill from left of glyphs — must match paper/cell exactly.
-        probe = left + max(6.0, (glyph_right - left) * 0.4)
-        local = _local_background_from_pixmap(pix, (left, top, probe, bottom), scale)
-        # Find right cell wall from inside the line (not from glyph end).
-        scan_from = left + max(18.0, min(80.0, (glyph_right - left) * 0.35))
-        cell_right = _ocr_right_inside_fill(
-            pix,
-            top,
-            bottom,
-            scan_from,
-            page.rect.x1 - 8.0,
-            scale,
-            local,
-        )
-        cell_right = max(scan_from, cell_right - 2.0)
-        right = min(desired, cell_right)
-        # Solid plate only over source English glyphs (exact local color = invisible).
-        bleach_right = min(glyph_right + 1.2, cell_right)
-        bleach = (left, top, max(left + 1.0, bleach_right), bottom)
-        draw = (left, top, max(left + 1.0, right), bottom)
+        en_right = max(x1, gx1)
+        # Draw box may grow for longer Cyrillic; bleach stays on English glyphs only
+        # so white plates do not punch through the sales-report frame.
+        draw_right = min(page.rect.x1 - 8.0, max(en_right, x0 + needed))
+        bleach = (left, top, en_right, bottom)
+        local = _local_background_from_pixmap(pix, bleach, scale)
+        draw = (left, top, draw_right, bottom)
         block.bbox = draw
         block.paint_bbox = draw
+        # Bitmap plate is enough — no extra gray vector rect.
         block.background = None
-        _bleach_pixmap_rect(pix, bleach, scale, fill=local, max_x=cell_right)
+        _bleach_pixmap_rect(pix, bleach, scale, fill=local)
 
     page_rect = page.rect
     page.add_redact_annot(
