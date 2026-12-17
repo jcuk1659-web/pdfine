@@ -10,17 +10,24 @@ else
   printf '\nPAGE_LIMITS_ENABLED=false\n' >> "$ENV_FILE"
 fi
 
-DB=/opt/pdfine/backend/data/app.db
-if [ -f "$DB" ]; then
-  sqlite3 "$DB" "UPDATE users SET pages_balance = 9999;"
-  echo "users:"
-  sqlite3 "$DB" "SELECT id, pages_balance FROM users;"
-else
-  echo "db not found: $DB"
-fi
-
 echo "env:"
 grep PAGE_LIMITS "$ENV_FILE" || true
 
-cd /opt/pdfine
-./.venv/bin/python -c "from backend.config import get_settings; print('page_limits_enabled=', get_settings().page_limits_enabled)"
+./.venv/bin/python <<'PY'
+from pathlib import Path
+import sqlite3
+from backend.config import get_settings
+
+db = Path("/opt/pdfine/backend/data/app.db")
+if db.is_file():
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE users SET pages_balance = 9999")
+    conn.commit()
+    rows = conn.execute("SELECT id, pages_balance FROM users").fetchall()
+    conn.close()
+    print("users:", rows)
+else:
+    print("db not found:", db)
+
+print("page_limits_enabled=", get_settings().page_limits_enabled)
+PY
