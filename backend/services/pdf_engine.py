@@ -2354,10 +2354,13 @@ def _stamp_opaque_white(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
     page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), width=0, overlay=True)
     width = max(1, int(rect.width * 2))
     height = max(1, int(rect.height * 2))
-    pix = pymupdf.Pixmap(pymupdf.csRGB, width, height, 1)
+    pix: pymupdf.Pixmap | None = None
     try:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height))
         pix.set_rect(pix.irect, (255, 255, 255))
         page.insert_image(rect, pixmap=pix, overlay=True)
+    except Exception:
+        logger.debug("OCR white stamp skipped", exc_info=True)
     finally:
         pix = None
 
