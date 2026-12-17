@@ -397,6 +397,12 @@ def render_layout_previews(
                     logger.debug("clean_contents пропущен", exc_info=True)
                 _redact_text(page, rects)
             pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            # Image / OCR glyphs survive redaction (images=NONE). Bleach those
+            # boxes on the PNG so the editor overlay is not double English.
+            for block in parsed:
+                if block.page_index != page_index:
+                    continue
+                _bleach_pixmap_rect(pixmap, block.bbox, scale)
             dest = out / f"page-{page_index + 1}.png"
             pixmap.save(str(dest))
             written.append(dest)
@@ -2360,6 +2366,31 @@ def _stamp_opaque_white(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
     page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), width=0, overlay=True)
 
 
+def _bleach_pixmap_rect(
+    pixmap: pymupdf.Pixmap,
+    bbox: tuple[float, float, float, float],
+    scale: float,
+) -> None:
+    """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
+
+    x0, y0, x1, y1 = bbox
+    pad = 2.0 * scale
+    ix0 = max(0, int(x0 * scale - pad))
+    iy0 = max(0, int(y0 * scale - pad * 0.45))
+    ix1 = min(pixmap.width, int(x1 * scale + pad * 1.15))
+    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.55))
+    if ix1 <= ix0 or iy1 <= iy0:
+        return
+    sample_x = min(pixmap.width - 1, max(0, ix0 - 2))
+    sample_y = min(pixmap.height - 1, max(0, iy0 - 2))
+    try:
+        color = pixmap.pixel(sample_x, sample_y)
+        fill = (int(color[0]), int(color[1]), int(color[2])) if len(color) >= 3 else (255, 255, 255)
+    except Exception:
+        fill = (255, 255, 255)
+    pixmap.set_rect(pymupdf.IRect(ix0, iy0, ix1, iy1), fill)
+
+
 def _bleach_ocr_bitmaps(
     page: pymupdf.Page,
     ocr_jobs: list[tuple[TextBlock, str]],
@@ -2383,25 +2414,7 @@ def _bleach_ocr_bitmaps(
         return
 
     for block, _text in ocr_jobs:
-        rect = pymupdf.Rect(block.bbox)
-        pad = max(3.0, (block.font_size or 11.0) * 0.22)
-        x0 = max(0, int((rect.x0 - pad) * scale))
-        y0 = max(0, int((rect.y0 - pad * 0.45) * scale))
-        x1 = min(pix.width, int((rect.x1 + pad * 1.2) * scale))
-        y1 = min(pix.height, int((rect.y1 + pad * 0.55) * scale))
-        if x1 <= x0 or y1 <= y0:
-            continue
-        sample_x = min(pix.width - 1, max(0, x0 - 2))
-        sample_y = min(pix.height - 1, max(0, y0 - 2))
-        try:
-            color = pix.pixel(sample_x, sample_y)
-        except Exception:
-            color = (255, 255, 255)
-        if len(color) >= 3:
-            fill = (int(color[0]), int(color[1]), int(color[2]))
-        else:
-            fill = (255, 255, 255)
-        pix.set_rect(pymupdf.IRect(x0, y0, x1, y1), fill)
+        _bleach_pixmap_rect(pix, block.bbox, scale)
 
     page_rect = page.rect
     page.add_redact_annot(page_rect, text=None, fill=(1, 1, 1), cross_out=False)

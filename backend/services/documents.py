@@ -271,7 +271,8 @@ def layout_signature(blocks: list[dict]) -> str:
         if len(raw) < 4:
             continue
         rects.append([round(float(raw[0]), 2), round(float(raw[1]), 2), round(float(raw[2]), 2), round(float(raw[3]), 2)])
-    payload = json.dumps(rects, separators=(",", ":"))
+    # v2: also bleach image/OCR glyphs on the PNG (redaction alone cannot).
+    payload = json.dumps({"v": 2, "rects": rects}, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
