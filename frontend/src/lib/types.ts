@@ -11,6 +11,7 @@ export type EditorBlock = {
   single_line: boolean;
   background: number[] | null;
   in_table: boolean;
+  cover_source?: boolean;
 };
 
 export type Preview = {

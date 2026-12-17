@@ -180,6 +180,7 @@ class EditorBlock:
     single_line: bool
     background: tuple[float, float, float] | None
     in_table: bool = False
+    cover_source: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -195,6 +196,7 @@ class EditorBlock:
             "single_line": self.single_line,
             "background": list(self.background) if self.background is not None else None,
             "in_table": self.in_table,
+            "cover_source": self.cover_source,
         }
 
     def to_text_block(self) -> TextBlock:
@@ -209,6 +211,7 @@ class EditorBlock:
             single_line=self.single_line,
             background=self.background,
             in_table=self.in_table,
+            cover_source=self.cover_source,
         )
 
 
@@ -236,6 +239,7 @@ def editor_block_from_dict(payload: dict, fallback_index: int = 0) -> EditorBloc
         single_line=bool(payload.get("single_line", True)),
         background=bg_tuple,
         in_table=bool(payload.get("in_table")),
+        cover_source=bool(payload.get("cover_source")),
     )
 
 
@@ -664,6 +668,7 @@ def _to_editor_blocks(blocks: list[TextBlock], translations: dict[int, str]) -> 
                 single_line=block.single_line,
                 background=block.background,
                 in_table=block.in_table,
+                cover_source=block.cover_source,
             )
         )
     return result
@@ -2520,6 +2525,9 @@ def _replace_page_text(
     if not exact_size:
         jobs = _place_page_jobs(page, jobs, fonts)
 
+    if _page_is_full_image_scan(page):
+        # Scan/image page: always bleach under every drawn line (drops English glyphs).
+        jobs = [(replace(block, cover_source=True), text) for block, text in jobs]
     ocr_jobs = [(block, text) for block, text in jobs if block.cover_source]
     native_jobs = [(block, text) for block, text in jobs if not block.cover_source]
     if ocr_jobs:
@@ -2723,6 +2731,40 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
         width=0,
         overlay=True,
     )
+
+
+def _page_is_full_image_scan(page: pymupdf.Page) -> bool:
+    """True when the page is basically one big image (OCR / scan PDF)."""
+
+    try:
+        images = page.get_images(full=True)
+    except Exception:
+        return False
+    if not images:
+        return False
+    area = max(page.rect.width * page.rect.height, 1.0)
+    try:
+        blocks = page.get_text("dict").get("blocks") or []
+    except Exception:
+        blocks = []
+    native_letters = 0
+    for block in blocks:
+        if int(block.get("type", 0)) != 0:
+            continue
+        for line in block.get("lines") or []:
+            for span in line.get("spans") or []:
+                native_letters += sum(1 for ch in str(span.get("text") or "") if not ch.isspace())
+    if native_letters >= 40:
+        return False
+    # Full-bleed or near-full image.
+    for item in page.get_image_info(xrefs=True) if hasattr(page, "get_image_info") else []:
+        bbox = item.get("bbox")
+        if not bbox:
+            continue
+        rect = pymupdf.Rect(bbox) & page.rect
+        if rect.get_area() / area >= 0.55:
+            return True
+    return len(images) >= 1 and native_letters < 12
 
 
 def _page_background_rgb(page: pymupdf.Page) -> tuple[int, int, int]:
