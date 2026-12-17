@@ -2903,6 +2903,74 @@ def _bleach_pixmap_rect(
     pixmap.set_rect(pymupdf.IRect(ix0, iy0, ix1, iy1), fill)
 
 
+def _restore_frame_and_paper(
+    pix: pymupdf.Pixmap,
+    original: pymupdf.Pixmap,
+    paper: tuple[int, int, int],
+    dirty: list[tuple[int, int, int, int]],
+) -> None:
+    """Put back frame strokes / page paper wiped by white cell bleach pads.
+
+    Dark English ink stays bleached (not restored). Only mid/light cool frame
+    lines and the page paper tint outside the cell are copied back.
+    """
+
+    pr, pg, pb = paper
+    for ix0, iy0, ix1, iy1 in dirty:
+        ix0 = max(0, ix0)
+        iy0 = max(0, iy0)
+        ix1 = min(pix.width, ix1)
+        iy1 = min(pix.height, iy1)
+        for y in range(iy0, iy1):
+            for x in range(ix0, ix1):
+                cur = _pixel_rgb(pix, x, y)
+                if cur[0] < 250 or cur[1] < 250 or cur[2] < 250:
+                    continue
+                old = _pixel_rgb(original, x, y)
+                if old[0] >= 250 and old[1] >= 250 and old[2] >= 250:
+                    continue
+                olum = 0.299 * old[0] + 0.587 * old[1] + 0.114 * old[2]
+                # Intentionally bleached glyph ink — leave white.
+                if olum < 155:
+                    continue
+                sat = max(old) - min(old)
+                is_frame = (
+                    165.0 <= olum <= 230.0
+                    and (old[2] - old[0]) >= 5
+                    and sat <= 55
+                )
+                # Page paper outside the cell (not pure white); tolerate quantize drift.
+                is_paper = (
+                    abs(old[0] - pr) + abs(old[1] - pg) + abs(old[2] - pb) <= 36
+                    or (
+                        220.0 <= olum < 250.0
+                        and (old[2] - old[0]) >= 0
+                        and sat <= 40
+                    )
+                )
+                if is_frame or is_paper:
+                    pix.set_pixel(x, y, old)
+
+
+def _bleach_dirty_irect(
+    bbox: tuple[float, float, float, float],
+    scale: float,
+    max_x: float | None,
+) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = bbox
+    if max_x is not None:
+        x1 = min(x1, max_x)
+    pad_l = 2.2 * scale
+    pad_r = 0.9 * scale
+    pad_y = 1.6 * scale
+    return (
+        int(x0 * scale - pad_l),
+        int(y0 * scale - pad_y * 0.55),
+        int(x1 * scale + pad_r) if max_x is None else int(min(x1, max_x) * scale),
+        int(y1 * scale + pad_y * 0.55),
+    )
+
+
 def _bleach_ocr_bitmaps(
     page: pymupdf.Page,
     ocr_jobs: list[tuple[TextBlock, str]],
@@ -2929,6 +2997,9 @@ def _bleach_ocr_bitmaps(
             _paint_background(page, replace(block, cover_source=True, background=bg))
         return
 
+    original = pymupdf.Pixmap(pix)
+    dirty: list[tuple[int, int, int, int]] = []
+
     for block, text in ocr_jobs:
         glyph = block.paint_bbox or block.bbox
         x0, y0, x1, y1 = block.bbox
@@ -2948,11 +3019,12 @@ def _bleach_ocr_bitmaps(
         draw_right = min(page.rect.x1 - 8.0, max(en_right, x0 + needed))
         bleach = (left, top, en_right, bottom)
         local = _local_background_from_pixmap(pix, bleach, scale)
-        # Inside white cells, stop before the right frame stroke.
+        # Scan from mid-line (still inside the cell even if OCR box overshoots).
+        scan_from = left + max(24.0, (en_right - left) * 0.45)
         frame_x = _ocr_frame_right(
-            pix, top, bottom, en_right + 0.8, page.rect.x1 - 8.0, scale, local
+            original, top, bottom, scan_from, page.rect.x1 - 8.0, scale, local
         )
-        max_x = (frame_x - 2.0) if frame_x is not None else None
+        max_x = (frame_x - 2.5) if frame_x is not None else None
         if max_x is not None:
             bleach = (left, top, min(en_right, max_x), bottom)
             draw_right = min(draw_right, max_x)
@@ -2961,7 +3033,11 @@ def _bleach_ocr_bitmaps(
         block.paint_bbox = draw
         # Bitmap plate is enough — no extra gray vector rect.
         block.background = None
+        dirty.append(_bleach_dirty_irect(bleach, scale, max_x))
         _bleach_pixmap_rect(pix, bleach, scale, fill=local, max_x=max_x)
+
+    # Safety net: put frame + outer paper back if any white pad still spilled.
+    _restore_frame_and_paper(pix, original, paper, dirty)
 
     page_rect = page.rect
     page.add_redact_annot(
