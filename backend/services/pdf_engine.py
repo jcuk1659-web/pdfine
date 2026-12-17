@@ -441,8 +441,23 @@ def translate_pdf(
         pages = document.page_count
         selected_pages = _normalize_page_indices(page_indices, pages)
         blocks = _extract_document(document, page_indices=set(selected_pages))
+        ocr_blocks = _ocr_image_text_blocks(
+            document,
+            page_indices=set(selected_pages),
+            existing=blocks,
+            source_lang=source_lang,
+        )
+        if ocr_blocks:
+            logger.info("OCR: добавлено блоков с картинок: %s", len(ocr_blocks))
+            blocks = blocks + ocr_blocks
         logger.info("Страниц: %s, текстовых блоков: %s", pages, len(blocks))
         if not any(_needs_translation(block.text) for block in blocks):
+            if _page_has_images(document, set(selected_pages)):
+                raise PdfEngineError(
+                    "Похоже на скан или текст только на картинках. "
+                    "Включите OCR_ENABLED=true в .env и установите Tesseract, "
+                    "либо сделайте OCR заранее."
+                )
             document.close()
             document = None
             _copy_output(source_path, output_path)
@@ -666,6 +681,121 @@ def _extract_document(
             for extracted in _blocks_from_dict(page, page_index, block, grid):
                 blocks.append(extracted)
     return blocks
+
+
+def _ocr_enabled() -> bool:
+    return (os.getenv("OCR_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _tesseract_lang(source_lang: str) -> str:
+    """Best-effort Tesseract pack list for mixed source pages."""
+
+    mapping = {
+        "auto": "eng+rus+chi_sim+deu+fra",
+        "en": "eng",
+        "ru": "rus+eng",
+        "zh": "chi_sim+eng",
+        "de": "deu+eng",
+        "fr": "fra+eng",
+        "es": "spa+eng",
+        "ja": "jpn+eng",
+        "ko": "kor+eng",
+        "uk": "ukr+eng",
+        "ar": "ara+eng",
+    }
+    return mapping.get((source_lang or "auto").lower(), "eng")
+
+
+def _page_has_images(document: pymupdf.Document, page_indices: set[int]) -> bool:
+    for page_index in page_indices:
+        if page_index < 0 or page_index >= document.page_count:
+            continue
+        try:
+            if document[page_index].get_images(full=True):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _rects_overlap(left: tuple[float, float, float, float], right: tuple[float, float, float, float]) -> bool:
+    ax0, ay0, ax1, ay1 = left
+    bx0, by0, bx1, by1 = right
+    return not (ax1 <= bx0 or bx1 <= ax0 or ay1 <= by0 or by1 <= ay0)
+
+
+def _ocr_image_text_blocks(
+    document: pymupdf.Document,
+    *,
+    page_indices: set[int],
+    existing: list[TextBlock],
+    source_lang: str,
+) -> list[TextBlock]:
+    """OCR text painted inside images. Off unless OCR_ENABLED=true + Tesseract.
+
+    Native type-0 text stays the primary path. Image pixels are not removed;
+    translations are drawn as overlays with a light background.
+    """
+
+    if not _ocr_enabled():
+        return []
+    if not hasattr(pymupdf.Page, "get_textpage_ocr"):
+        logger.warning("OCR_ENABLED, но PyMuPDF без get_textpage_ocr — пропуск")
+        return []
+
+    by_page: dict[int, list[TextBlock]] = defaultdict(list)
+    for block in existing:
+        by_page[block.page_index].append(block)
+
+    tess_lang = _tesseract_lang(source_lang)
+    found: list[TextBlock] = []
+    flags = _text_flags()
+    for page_index in sorted(page_indices):
+        if page_index < 0 or page_index >= document.page_count:
+            continue
+        page = document[page_index]
+        try:
+            images = page.get_images(full=True)
+        except Exception:
+            images = []
+        # Full-page OCR only when there is almost no native text (scan).
+        native = by_page.get(page_index) or []
+        native_letters = sum(len(re.findall(r"\S", block.text)) for block in native)
+        full = native_letters < 12 and bool(images)
+        if not images and native_letters >= 12:
+            continue
+        try:
+            textpage = page.get_textpage_ocr(
+                flags=0,
+                language=tess_lang,
+                dpi=200,
+                full=full,
+            )
+            raw = page.get_text("dict", flags=flags, sort=True, textpage=textpage)
+        except Exception as exc:
+            logger.warning("OCR страницы %s не удался: %s", page_index + 1, exc)
+            continue
+
+        grid = ( [], [])
+        for block in raw.get("blocks") or []:
+            if int(block.get("type", 0)) != 0:
+                continue
+            for extracted in _blocks_from_dict(page, page_index, block, grid):
+                if not _needs_translation(extracted.text):
+                    continue
+                if any(_rects_overlap(extracted.bbox, other.bbox) for other in native):
+                    continue
+                if any(_rects_overlap(extracted.bbox, other.bbox) for other in found if other.page_index == page_index):
+                    continue
+                # Soft white plate so overlay stays readable on photos/charts.
+                found.append(
+                    replace(
+                        extracted,
+                        background=(1.0, 1.0, 1.0),
+                        single_line=extracted.single_line,
+                    )
+                )
+    return found
 
 
 def _table_grid(page: pymupdf.Page) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
@@ -1153,10 +1283,9 @@ def _ensure_source_numbers(source: str, translated: str) -> str:
         )
         return source
 
-    # Brand / product tokens in Latin should survive (e.g. pdfine).
-    for token in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", src):
-        if token.lower() in {"page", "end", "of", "the", "and", "for", "test"}:
-            continue
+    # Product brands / codes should survive; ordinary English words must not
+    # block a good translation ("page-order" is not a brand).
+    for token in _brand_tokens(src):
         if token.lower() not in dst.lower() and token not in dst:
             logger.warning(
                 "В переводе пропал идентификатор «%s» из «%s»; оставляю исходник",
@@ -1169,6 +1298,71 @@ def _ensure_source_numbers(source: str, translated: str) -> str:
         logger.warning("Перевод слишком короткий для «%s»; оставляю исходник", src[:80])
         return source
     return translated
+
+
+_COMMON_LATIN_WORDS = frozenset(
+    {
+        "page",
+        "pages",
+        "end",
+        "of",
+        "the",
+        "and",
+        "for",
+        "test",
+        "check",
+        "order",
+        "with",
+        "from",
+        "this",
+        "that",
+        "into",
+        "onto",
+        "over",
+        "under",
+        "line",
+        "item",
+        "total",
+        "date",
+        "name",
+        "code",
+        "type",
+        "size",
+        "note",
+        "notes",
+        "table",
+        "figure",
+        "chapter",
+        "section",
+        "appendix",
+        "sample",
+        "example",
+        "description",
+        "quantity",
+        "price",
+        "amount",
+        "number",
+        "value",
+        "unit",
+        "units",
+    }
+)
+
+
+def _brand_tokens(source: str) -> list[str]:
+    """Latin tokens that look like brands/SKUs, not ordinary English words."""
+
+    found: list[str] = []
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", source):
+        lower = token.lower()
+        if lower in _COMMON_LATIN_WORDS:
+            continue
+        # Hyphenated lowercase compounds are phrases ("page-order"), not brands.
+        if "-" in token and token == token.lower():
+            continue
+        if token not in found:
+            found.append(token)
+    return found
 
 
 def _is_atomic_token(text: str) -> bool:
@@ -1506,7 +1700,9 @@ def _chat_payload(
             "If a line repeats the same phrase in a second language, output the target text once. "
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
+            "Translate ordinary English words around a brand; keep the brand token itself. "
             'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
+            'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     else:
@@ -1518,7 +1714,9 @@ def _chat_payload(
             "If a line repeats the same phrase in a second language, output the target text once. "
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
+            "Translate ordinary English words around a brand; keep the brand token itself. "
             'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
+            'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
@@ -1856,18 +2054,28 @@ def _place_column(
     for block, text, font in entries:
         paint = block.bbox
         width = _inner_width(block.bbox[0], right)
-        if reflow:
+        if reflow and not block.single_line:
             lines = _layout_lines(text, font, size, width)
             height = _block_height(font, size, len(lines)) + 2.0
             draw = (block.bbox[0], cursor, right, cursor + height)
             cursor += height + gap
             single_line = len(lines) == 1
             font_size = size
+        elif reflow and block.single_line:
+            # One-line source cells stay one line: widen, keep height, shrink in draw.
+            height = max(block.bbox[3] - block.bbox[1], size + 2.0)
+            draw = (block.bbox[0], cursor, right, cursor + height)
+            cursor += height + gap
+            single_line = True
+            font_size = size
         else:
             draw = (block.bbox[0], block.bbox[1], right, block.bbox[3])
             font_size = block.font_size
-            lines = _layout_lines(text, font, font_size, width)
-            single_line = len(lines) == 1
+            if block.single_line:
+                single_line = True
+            else:
+                lines = _layout_lines(text, font, font_size, width)
+                single_line = len(lines) == 1
         placed.append(
             (
                 replace(

@@ -68,7 +68,7 @@ function LanguageMenu({
 export function HomeScreen() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [sourceLang, setSourceLang] = useState("zh");
+  const [sourceLang, setSourceLang] = useState("auto");
   const [targetLang, setTargetLang] = useState("ru");
   const [profile, setProfile] = useState<(typeof PROFILES)[number]["id"]>("general");
   const [user, setUser] = useState<UserMe | null>(null);
