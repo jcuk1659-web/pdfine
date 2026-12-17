@@ -995,12 +995,12 @@ def _finalize_ocr_block(
     # Fall back to OCR span color when sampling fails (near-black page noise).
     if color == (0.0, 0.0, 0.0) and extracted.color != (0.0, 0.0, 0.0):
         color = extracted.color
-    # Same plate sizing as the known-good OCR pass (covers English tails).
+    # Modest right pad — large 1.8x pad punched white notches through frame lines.
     pad = max(2.0, size * 0.12)
     cover_box = (
         max(page.rect.x0 + 8.0, x0 - pad),
         max(page.rect.y0 + 8.0, y0 - pad * 0.4),
-        min(page.rect.x1 - 8.0, x1 + pad * 1.8),
+        min(page.rect.x1 - 8.0, x1 + pad * 0.7),
         min(page.rect.y1 - 8.0, y1 + pad * 0.45),
     )
     return replace(
@@ -2827,21 +2827,74 @@ def _local_background_from_pixmap(
     )
 
 
+def _ocr_frame_right(
+    pixmap: pymupdf.Pixmap,
+    y0: float,
+    y1: float,
+    start_x: float,
+    limit_x: float,
+    scale: float,
+    fill: tuple[int, int, int],
+) -> float | None:
+    """First cool frame stroke to the right of glyphs (scan starts past text)."""
+
+    if limit_x <= start_x:
+        return None
+    fr, fg, fb = fill
+    # Only meaningful inside near-white cells.
+    if fr < 248 or fg < 248 or fb < 248:
+        return None
+    iy0 = max(0, int(y0 * scale))
+    iy1 = min(pixmap.height, max(iy0 + 1, int(y1 * scale)))
+    mid_y = (iy0 + iy1) // 2
+    x = max(0, int(start_x * scale))
+    end = min(pixmap.width - 1, int(limit_x * scale))
+    run = 0
+    need = max(2, int(round(0.5 * scale)))
+    step = max(1, int(round(0.25 * scale)))
+    while x <= end:
+        hits = 0
+        for dy in (-4, -2, 0, 2, 4):
+            yy = max(0, min(pixmap.height - 1, mid_y + dy))
+            r, g, b = _pixel_rgb(pixmap, x, yy)
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            sat = max(r, g, b) - min(r, g, b)
+            if lum < 155 or lum > 235:
+                continue
+            if (b - r) >= 6 and sat <= 55 and abs(r - fr) + abs(g - fg) + abs(b - fb) >= 28:
+                hits += 1
+        if hits >= 2:
+            run += 1
+            if run >= need:
+                return x / scale
+        else:
+            run = 0
+        x += step
+    return None
+
+
 def _bleach_pixmap_rect(
     pixmap: pymupdf.Pixmap,
     bbox: tuple[float, float, float, float],
     scale: float,
     fill: tuple[int, int, int] | None = None,
+    *,
+    max_x: float | None = None,
 ) -> None:
     """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
 
     x0, y0, x1, y1 = bbox
-    # Generous pad so English bitmap glyphs are fully covered (no ghosting).
-    pad_x = 2.2 * scale
+    if max_x is not None:
+        x1 = min(x1, max_x)
+    # Left/vertical pad kills glyph halos; right pad stays small for frames.
+    pad_l = 2.2 * scale
+    pad_r = 0.9 * scale
     pad_y = 1.6 * scale
-    ix0 = max(0, int(x0 * scale - pad_x))
+    ix0 = max(0, int(x0 * scale - pad_l))
     iy0 = max(0, int(y0 * scale - pad_y * 0.55))
-    ix1 = min(pixmap.width, int(x1 * scale + pad_x))
+    ix1 = min(pixmap.width, int(x1 * scale + pad_r))
+    if max_x is not None:
+        ix1 = min(ix1, max(ix0 + 1, int(max_x * scale)))
     iy1 = min(pixmap.height, int(y1 * scale + pad_y * 0.55))
     if ix1 <= ix0 or iy1 <= iy0:
         return
@@ -2895,12 +2948,20 @@ def _bleach_ocr_bitmaps(
         draw_right = min(page.rect.x1 - 8.0, max(en_right, x0 + needed))
         bleach = (left, top, en_right, bottom)
         local = _local_background_from_pixmap(pix, bleach, scale)
+        # Inside white cells, stop before the right frame stroke.
+        frame_x = _ocr_frame_right(
+            pix, top, bottom, en_right + 0.8, page.rect.x1 - 8.0, scale, local
+        )
+        max_x = (frame_x - 2.0) if frame_x is not None else None
+        if max_x is not None:
+            bleach = (left, top, min(en_right, max_x), bottom)
+            draw_right = min(draw_right, max_x)
         draw = (left, top, draw_right, bottom)
         block.bbox = draw
         block.paint_bbox = draw
         # Bitmap plate is enough — no extra gray vector rect.
         block.background = None
-        _bleach_pixmap_rect(pix, bleach, scale, fill=local)
+        _bleach_pixmap_rect(pix, bleach, scale, fill=local, max_x=max_x)
 
     page_rect = page.rect
     page.add_redact_annot(
