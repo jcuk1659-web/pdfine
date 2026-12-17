@@ -397,12 +397,13 @@ def render_layout_previews(
                     logger.debug("clean_contents пропущен", exc_info=True)
                 _redact_text(page, rects)
             pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            paper = _page_background_rgb(page)
             # Image / OCR glyphs survive redaction (images=NONE). Bleach those
             # boxes on the PNG so the editor overlay is not double English.
             for block in parsed:
                 if block.page_index != page_index:
                     continue
-                _bleach_pixmap_rect(pixmap, block.bbox, scale)
+                _bleach_pixmap_rect(pixmap, block.bbox, scale, fill=paper)
             dest = out / f"page-{page_index + 1}.png"
             pixmap.save(str(dest))
             written.append(dest)
@@ -989,14 +990,15 @@ def _finalize_ocr_block(
     # Fall back to OCR span color when sampling fails (near-black page noise).
     if color == (0.0, 0.0, 0.0) and extracted.color != (0.0, 0.0, 0.0):
         color = extracted.color
-    pad = max(3.0, size * 0.2)
-    wide = min(page.rect.x1 - 28.0, max(x1 + pad * 4, x0 + max(80.0, (x1 - x0) * 1.35)))
+    # Keep plates tight — wide white bars looked worse than slight overflow.
+    pad = max(2.0, size * 0.12)
     cover_box = (
         max(page.rect.x0 + 8.0, x0 - pad),
-        max(page.rect.y0 + 8.0, y0 - pad * 0.5),
-        wide,
-        min(page.rect.y1 - 8.0, y1 + pad * 0.6),
+        max(page.rect.y0 + 8.0, y0 - pad * 0.4),
+        min(page.rect.x1 - 8.0, x1 + pad * 1.8),
+        min(page.rect.y1 - 8.0, y1 + pad * 0.45),
     )
+    paper = _page_background_rgb(page)
     return replace(
         extracted,
         bbox=cover_box,
@@ -1004,7 +1006,7 @@ def _finalize_ocr_block(
         font_size=size,
         color=color,
         bold=extracted.bold or _ocr_looks_bold(extracted.text, y1 - y0),
-        background=(1.0, 1.0, 1.0),
+        background=(paper[0] / 255.0, paper[1] / 255.0, paper[2] / 255.0),
         single_line=True,
         cover_source=True,
     )
@@ -2522,7 +2524,7 @@ def _replace_page_text(
     native_jobs = [(block, text) for block, text in jobs if not block.cover_source]
     if ocr_jobs:
         # Overlay stamps sit under the page XObject image — bleach the bitmap.
-        _bleach_ocr_bitmaps(page, ocr_jobs)
+        _bleach_ocr_bitmaps(page, ocr_jobs, fonts)
 
     rects: list[pymupdf.Rect] = []
     for block, _text in native_jobs:
@@ -2699,22 +2701,21 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
     if rect.is_empty:
         return
     if block.cover_source:
-        pad = max(2.0, (block.font_size or 11.0) * 0.15)
+        pad = max(1.5, (block.font_size or 11.0) * 0.1)
         cover = pymupdf.Rect(
             rect.x0 - pad,
-            rect.y0 - pad * 0.35,
+            rect.y0 - pad * 0.3,
             rect.x1 + pad,
-            rect.y1 + pad * 0.45,
+            rect.y1 + pad * 0.35,
         ) & page.rect
-        _stamp_opaque_white(page, cover)
+        fill = block.background or (0.96, 0.97, 0.98)
+        page.draw_rect(cover, color=fill, fill=fill, width=0, overlay=True)
         return
     inset = 0.9
     cover = pymupdf.Rect(rect.x0 + inset, rect.y0 + inset, rect.x1 - inset, rect.y1 - inset)
     if cover.width < 1 or cover.height < 1 or cover.is_empty:
         return
     fill = block.background or (1.0, 1.0, 1.0)
-    if all(channel >= 0.9 for channel in fill):
-        fill = (1.0, 1.0, 1.0)
     page.draw_rect(
         cover,
         color=fill,
@@ -2724,44 +2725,59 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
     )
 
 
-def _stamp_opaque_white(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
-    """Fallback plate when bitmap bleach is unavailable."""
+def _page_background_rgb(page: pymupdf.Page) -> tuple[int, int, int]:
+    """Sample page paper color from corners (avoids pure-white OCR plates)."""
 
-    if rect.is_empty or rect.width < 1 or rect.height < 1:
-        return
-    page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), width=0, overlay=True)
+    try:
+        pixmap = page.get_pixmap(matrix=pymupdf.Matrix(0.4, 0.4), alpha=False)
+    except (RuntimeError, ValueError):
+        return (245, 247, 250)
+    points = [
+        (2, 2),
+        (max(2, pixmap.width - 3), 2),
+        (2, max(2, pixmap.height - 3)),
+        (max(2, pixmap.width - 3), max(2, pixmap.height - 3)),
+        (pixmap.width // 2, 2),
+    ]
+    samples = [_quantize(_pixel_rgb(pixmap, x, y)) for x, y in points if x < pixmap.width and y < pixmap.height]
+    if not samples:
+        return (245, 247, 250)
+    return Counter(samples).most_common(1)[0][0]
 
 
 def _bleach_pixmap_rect(
     pixmap: pymupdf.Pixmap,
     bbox: tuple[float, float, float, float],
     scale: float,
+    fill: tuple[int, int, int] | None = None,
 ) -> None:
     """Fill one PDF-space bbox on a pixmap (editor layout / OCR plates)."""
 
     x0, y0, x1, y1 = bbox
-    pad = 2.0 * scale
+    pad = 1.5 * scale
     ix0 = max(0, int(x0 * scale - pad))
-    iy0 = max(0, int(y0 * scale - pad * 0.45))
-    ix1 = min(pixmap.width, int(x1 * scale + pad * 1.15))
-    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.55))
+    iy0 = max(0, int(y0 * scale - pad * 0.35))
+    ix1 = min(pixmap.width, int(x1 * scale + pad))
+    iy1 = min(pixmap.height, int(y1 * scale + pad * 0.4))
     if ix1 <= ix0 or iy1 <= iy0:
         return
-    sample_x = min(pixmap.width - 1, max(0, ix0 - 2))
-    sample_y = min(pixmap.height - 1, max(0, iy0 - 2))
-    try:
-        color = pixmap.pixel(sample_x, sample_y)
-        fill = (int(color[0]), int(color[1]), int(color[2])) if len(color) >= 3 else (255, 255, 255)
-    except Exception:
-        fill = (255, 255, 255)
+    if fill is None:
+        sample_x = min(pixmap.width - 1, max(0, ix0 - 2))
+        sample_y = min(pixmap.height - 1, max(0, iy0 - 2))
+        try:
+            color = pixmap.pixel(sample_x, sample_y)
+            fill = (int(color[0]), int(color[1]), int(color[2])) if len(color) >= 3 else (245, 247, 250)
+        except Exception:
+            fill = (245, 247, 250)
     pixmap.set_rect(pymupdf.IRect(ix0, iy0, ix1, iy1), fill)
 
 
 def _bleach_ocr_bitmaps(
     page: pymupdf.Page,
     ocr_jobs: list[tuple[TextBlock, str]],
+    fonts: _FontAssets | None = None,
 ) -> None:
-    """Rasterize the page, white-out OCR lines in the bitmap, replace the image.
+    """Rasterize the page, cover OCR lines with paper color, replace the image.
 
     Vector overlays sit under full-page XObject images, so stamps looked like a
     no-op and English doubled under the new text layer.
@@ -2771,19 +2787,37 @@ def _bleach_ocr_bitmaps(
         return
     scale = 2.0
     mat = pymupdf.Matrix(scale, scale)
+    paper = _page_background_rgb(page)
     try:
         pix = page.get_pixmap(matrix=mat, alpha=False)
     except Exception:
         logger.warning("OCR bleach: не удалось снять pixmap", exc_info=True)
+        bg = (paper[0] / 255.0, paper[1] / 255.0, paper[2] / 255.0)
         for block, _text in ocr_jobs:
-            _paint_background(page, replace(block, cover_source=True, background=(1, 1, 1)))
+            _paint_background(page, replace(block, cover_source=True, background=bg))
         return
 
-    for block, _text in ocr_jobs:
-        _bleach_pixmap_rect(pix, block.bbox, scale)
+    for block, text in ocr_jobs:
+        x0, y0, x1, y1 = block.bbox
+        size = block.font_size if block.font_size > 0 else 11.0
+        if fonts is not None:
+            face = fonts.bold if block.bold else fonts.regular
+            needed = face.text_length(text, size) + 3.0
+        else:
+            needed = max(x1 - x0, len(text) * size * 0.55)
+        right = min(page.rect.x1 - 8.0, max(x1, x0 + needed))
+        tight = (x0, y0, right, y1)
+        block.bbox = tight
+        block.paint_bbox = tight
+        _bleach_pixmap_rect(pix, tight, scale, fill=paper)
 
     page_rect = page.rect
-    page.add_redact_annot(page_rect, text=None, fill=(1, 1, 1), cross_out=False)
+    page.add_redact_annot(
+        page_rect,
+        text=None,
+        fill=(paper[0] / 255.0, paper[1] / 255.0, paper[2] / 255.0),
+        cross_out=False,
+    )
     image_mode = int(
         getattr(
             pymupdf,
