@@ -2903,6 +2903,30 @@ def _bleach_pixmap_rect(
     pixmap.set_rect(pymupdf.IRect(ix0, iy0, ix1, iy1), fill)
 
 
+def _paper_rgb_from_pixmap(pixmap: pymupdf.Pixmap) -> tuple[int, int, int]:
+    """Unquantized corner sample — quantized paper was matching gray glyph halos."""
+
+    points = [
+        (2, 2),
+        (max(2, pixmap.width - 3), 2),
+        (2, max(2, pixmap.height - 3)),
+        (max(2, pixmap.width - 3), max(2, pixmap.height - 3)),
+        (pixmap.width // 2, 2),
+    ]
+    samples = [
+        _pixel_rgb(pixmap, x, y)
+        for x, y in points
+        if x < pixmap.width and y < pixmap.height
+    ]
+    if not samples:
+        return (244, 247, 249)
+    return (
+        int(round(sum(p[0] for p in samples) / len(samples))),
+        int(round(sum(p[1] for p in samples) / len(samples))),
+        int(round(sum(p[2] for p in samples) / len(samples))),
+    )
+
+
 def _restore_frame_and_paper(
     pix: pymupdf.Pixmap,
     original: pymupdf.Pixmap,
@@ -2911,11 +2935,12 @@ def _restore_frame_and_paper(
 ) -> None:
     """Put back frame strokes / page paper wiped by white cell bleach pads.
 
-    Dark English ink stays bleached (not restored). Only mid/light cool frame
-    lines and the page paper tint outside the cell are copied back.
+    Dark English ink and neutral gray glyph halos stay bleached. Only cool
+    frame lines and true page-paper tint are copied back.
     """
 
-    pr, pg, pb = paper
+    pr, pg, pb = _paper_rgb_from_pixmap(original)
+    _ = paper  # caller still passes page-level paper; pixmap sample is sharper
     for ix0, iy0, ix1, iy1 in dirty:
         ix0 = max(0, ix0)
         iy0 = max(0, iy0)
@@ -2934,19 +2959,18 @@ def _restore_frame_and_paper(
                 if olum < 155:
                     continue
                 sat = max(old) - min(old)
+                # Neutral gray anti-alias of English glyphs — never restore.
+                if sat <= 14 and abs(old[2] - old[0]) <= 4:
+                    continue
                 is_frame = (
                     165.0 <= olum <= 230.0
-                    and (old[2] - old[0]) >= 5
+                    and (old[2] - old[0]) >= 6
                     and sat <= 55
                 )
-                # Page paper outside the cell (not pure white); tolerate quantize drift.
+                # True page paper only (cool tint close to sampled paper).
                 is_paper = (
-                    abs(old[0] - pr) + abs(old[1] - pg) + abs(old[2] - pb) <= 36
-                    or (
-                        220.0 <= olum < 250.0
-                        and (old[2] - old[0]) >= 0
-                        and sat <= 40
-                    )
+                    abs(old[0] - pr) + abs(old[1] - pg) + abs(old[2] - pb) <= 22
+                    and (old[2] - old[0]) >= 2
                 )
                 if is_frame or is_paper:
                     pix.set_pixel(x, y, old)
