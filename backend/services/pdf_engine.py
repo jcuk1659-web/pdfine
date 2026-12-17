@@ -2146,17 +2146,25 @@ def _replace_page_text(
     if not exact_size:
         jobs = _place_page_jobs(page, jobs, fonts)
 
+    ocr_jobs = [(block, text) for block, text in jobs if block.cover_source]
+    native_jobs = [(block, text) for block, text in jobs if not block.cover_source]
+    if ocr_jobs:
+        # Overlay stamps sit under the page XObject image — bleach the bitmap.
+        _bleach_ocr_bitmaps(page, ocr_jobs)
+
     rects: list[pymupdf.Rect] = []
-    for block, _text in jobs:
+    for block, _text in native_jobs:
         source = replace(block, bbox=block.paint_bbox) if block.paint_bbox else block
         rect = _expanded_rect(source, page)
         if rect is not None:
             rects.append(rect)
-    _redact_text(page, rects)
-    for block, _text in jobs:
+    if rects:
+        _redact_text(page, rects)
+    for block, _text in native_jobs:
         _paint_background(page, block)
     _register_fonts(page, fonts)
     for block, text in jobs:
+        # OCR glyphs are already bleached into the replacement page image.
         _draw_block(page, block, text, fonts, exact_size=exact_size, paint=False)
 
 
@@ -2213,9 +2221,7 @@ def _draw_block(
     rect = pymupdf.Rect(block.bbox) & page.rect
     if rect.is_empty:
         return
-    # OCR plates must run even when the caller already painted once — otherwise
-    # English stays in the bitmap and doubles under the new glyphs.
-    if paint or block.cover_source:
+    if paint:
         _paint_background(page, block)
     pad_left = 1.2 if rect.width > 8 else 0.0
     pad_right = _TABLE_PAD_RIGHT if block.in_table and rect.width > 12 else (1.2 if rect.width > 8 else 0.0)
@@ -2347,22 +2353,75 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
 
 
 def _stamp_opaque_white(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
-    """Hide bitmap glyphs under OCR text. draw_rect alone can sit under XObject images."""
+    """Fallback plate when bitmap bleach is unavailable."""
 
     if rect.is_empty or rect.width < 1 or rect.height < 1:
         return
     page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), width=0, overlay=True)
-    width = max(1, int(rect.width * 2))
-    height = max(1, int(rect.height * 2))
-    pix: pymupdf.Pixmap | None = None
+
+
+def _bleach_ocr_bitmaps(
+    page: pymupdf.Page,
+    ocr_jobs: list[tuple[TextBlock, str]],
+) -> None:
+    """Rasterize the page, white-out OCR lines in the bitmap, replace the image.
+
+    Vector overlays sit under full-page XObject images, so stamps looked like a
+    no-op and English doubled under the new text layer.
+    """
+
+    if not ocr_jobs:
+        return
+    scale = 2.0
+    mat = pymupdf.Matrix(scale, scale)
     try:
-        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height))
-        pix.set_rect(pix.irect, (255, 255, 255))
-        page.insert_image(rect, pixmap=pix, overlay=True)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
     except Exception:
-        logger.debug("OCR white stamp skipped", exc_info=True)
-    finally:
-        pix = None
+        logger.warning("OCR bleach: не удалось снять pixmap", exc_info=True)
+        for block, _text in ocr_jobs:
+            _paint_background(page, replace(block, cover_source=True, background=(1, 1, 1)))
+        return
+
+    for block, _text in ocr_jobs:
+        rect = pymupdf.Rect(block.bbox)
+        pad = max(3.0, (block.font_size or 11.0) * 0.22)
+        x0 = max(0, int((rect.x0 - pad) * scale))
+        y0 = max(0, int((rect.y0 - pad * 0.45) * scale))
+        x1 = min(pix.width, int((rect.x1 + pad * 1.2) * scale))
+        y1 = min(pix.height, int((rect.y1 + pad * 0.55) * scale))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        sample_x = min(pix.width - 1, max(0, x0 - 2))
+        sample_y = min(pix.height - 1, max(0, y0 - 2))
+        try:
+            color = pix.pixel(sample_x, sample_y)
+        except Exception:
+            color = (255, 255, 255)
+        if len(color) >= 3:
+            fill = (int(color[0]), int(color[1]), int(color[2]))
+        else:
+            fill = (255, 255, 255)
+        pix.set_rect(pymupdf.IRect(x0, y0, x1, y1), fill)
+
+    page_rect = page.rect
+    page.add_redact_annot(page_rect, text=None, fill=(1, 1, 1), cross_out=False)
+    image_mode = int(
+        getattr(
+            pymupdf,
+            "PDF_REDACT_IMAGE_REMOVE",
+            getattr(pymupdf, "PDF_REDACT_IMAGE_PIXELS", 2),
+        )
+    )
+    kwargs = {
+        "images": image_mode,
+        "graphics": int(getattr(pymupdf, "PDF_REDACT_LINE_ART_NONE", 0)),
+        "text": int(getattr(pymupdf, "PDF_REDACT_TEXT_REMOVE", 0)),
+    }
+    try:
+        page.apply_redactions(**kwargs)
+    except TypeError:
+        page.apply_redactions(images=kwargs["images"])
+    page.insert_image(page_rect, pixmap=pix, overlay=True)
 
 
 def _ascender(font: pymupdf.Font) -> float:
