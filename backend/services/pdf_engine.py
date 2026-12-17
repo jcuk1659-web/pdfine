@@ -560,7 +560,10 @@ def rebuild_pdf(
         pages = document.page_count
         fonts = _load_fonts(font_path, bold_font_path)
         if jobs:
-            _render(document, jobs, fonts, exact_size=True)
+            # Fit like translate_pdf. exact_size=True kept the source size,
+            # wrapped Cyrillic past the one-line bbox, then dropped the rest
+            # ("Текст обрезан в блоке") — headers became just «Тестовая».
+            _render(document, jobs, fonts, exact_size=False)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         document.save(str(partial), garbage=4, deflate=True)
     except Exception:
@@ -2009,19 +2012,22 @@ def _draw_block(
                 inner.y1,
             )
             draw_width = inner.width
-    if exact_size:
-        size = max_size
-        lines = _layout_lines(text, font, size, draw_width)
-    else:
-        floor = _MIN_FONT_SIZE if inner.height >= _MIN_FONT_SIZE else max(2.0, inner.height * 0.75)
-        min_size = min(floor, max_size)
-        if block.single_line or _is_atomic_token(text):
-            size, lines = _fit_single_line(text, font, draw_width, inner.height, max_size, min_size)
-        else:
-            size, lines = _fit_text(text, font, draw_width, inner.height, max_size, min_size)
+    floor = _MIN_FONT_SIZE if inner.height >= _MIN_FONT_SIZE else max(2.0, inner.height * 0.75)
+    min_size = min(floor, max_size)
+    prefer_single = block.single_line or _is_atomic_token(text)
+    size, lines = _resolve_draw_layout(
+        text,
+        font,
+        draw_width,
+        inner.height,
+        max_size,
+        min_size,
+        prefer_single=prefer_single,
+        exact_size=exact_size,
+    )
     step = _line_step(font, size)
     visual = _block_height(font, size, len(lines))
-    if block.single_line and visual < inner.height:
+    if prefer_single and visual < inner.height:
         top = inner.y0 + (inner.height - visual) / 2
     else:
         top = inner.y0
@@ -2029,8 +2035,36 @@ def _draw_block(
     limit = inner.y1 + _descender(font) * size
     for line in lines:
         if baseline > limit + 0.6:
-            logger.warning("Текст обрезан в блоке на странице %s", block.page_index + 1)
-            break
+            # Last resort: collapse to one shrinking line instead of dropping tails.
+            size, lines = _fit_single_line(
+                text, font, draw_width, inner.height, max_size, min_size
+            )
+            step = _line_step(font, size)
+            visual = _block_height(font, size, 1)
+            top = (
+                inner.y0 + (inner.height - visual) / 2
+                if visual < inner.height
+                else inner.y0
+            )
+            baseline = top + _ascender(font) * size
+            line = lines[0] if lines else text
+            if line:
+                width = font.text_length(line, size)
+                if block.align == _ALIGN_CENTER:
+                    x = inner.x0 + max(0.0, (inner.width - width) / 2)
+                elif block.align == _ALIGN_RIGHT:
+                    x = inner.x1 - width
+                else:
+                    x = inner.x0
+                page.insert_text(
+                    (x, baseline),
+                    line,
+                    fontname=fontname,
+                    fontsize=size,
+                    color=block.color,
+                    overlay=True,
+                )
+            return
         if line:
             width = font.text_length(line, size)
             if block.align == _ALIGN_CENTER:
@@ -2090,6 +2124,42 @@ def _block_height(font: pymupdf.Font, fontsize: float, line_count: int) -> float
         return 0.0
     glyph = (_ascender(font) - _descender(font)) * fontsize
     return glyph + (line_count - 1) * _line_step(font, fontsize)
+
+
+def _resolve_draw_layout(
+    text: str,
+    font: pymupdf.Font,
+    max_width: float,
+    max_height: float,
+    max_size: float,
+    min_size: float,
+    *,
+    prefer_single: bool,
+    exact_size: bool,
+) -> tuple[float, list[str]]:
+    """Pick a size/lines that fit the bbox. Prefer source size only when it fits."""
+
+    def fits(size: float, lines: list[str]) -> bool:
+        if any(line and font.text_length(line, size) > max_width + 0.5 for line in lines):
+            return False
+        return _block_height(font, size, max(1, len(lines))) <= max_height + 0.4
+
+    if prefer_single:
+        compact = " ".join(text.replace("\n", " ").split()) or text
+        if exact_size and fits(max_size, [compact]):
+            return max_size, [compact]
+        return _fit_single_line(text, font, max_width, max_height, max_size, min_size)
+
+    if exact_size:
+        lines = _layout_lines(text, font, max_size, max_width)
+        if fits(max_size, lines):
+            return max_size, lines
+
+    size, lines = _fit_text(text, font, max_width, max_height, max_size, min_size)
+    if fits(size, lines):
+        return size, lines
+    # Multi-line still overflows a short cell — keep the whole string on one line.
+    return _fit_single_line(text, font, max_width, max_height, max_size, min_size)
 
 
 def _fit_text(
