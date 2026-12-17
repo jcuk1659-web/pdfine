@@ -1526,6 +1526,34 @@ def _sanitize_pdf_text(text: str, font: pymupdf.Font | None = None) -> str:
     return "".join(pieces)
 
 
+# Short all-caps banners the model often leaves in English on RU targets.
+_RU_BANNER_GLOSSARY = {
+    "INVOICE": "СЧЁТ",
+    "RECEIPT": "ЧЕК",
+    "STATEMENT": "ВЫПИСКА",
+    "QUOTE": "КП",
+    "QUOTATION": "КП",
+    "ESTIMATE": "СМЕТА",
+    "ORDER": "ЗАКАЗ",
+    "PACKING LIST": "УПАКОВОЧНЫЙ ЛИСТ",
+    "DELIVERY NOTE": "НАКЛАДНАЯ",
+    "TOTAL": "ИТОГО",
+}
+
+
+def _apply_ru_banner_glossary(source: str, translated: str, target_lang: str) -> str:
+    """Replace untranslated ALL-CAPS banners like «INVOICE» with Russian."""
+
+    if (target_lang or "").lower() != "ru":
+        return translated
+    key = " ".join(source.strip().upper().split())
+    if key not in _RU_BANNER_GLOSSARY:
+        return translated
+    if _has_cyrillic(translated) and not _equivalent(source, translated):
+        return translated
+    return _RU_BANNER_GLOSSARY[key]
+
+
 def _drop_parallel_latin(source: str, translated: str) -> str:
     """Drop an all-caps English title repeated next to its translation.
 
@@ -1815,6 +1843,7 @@ def _translated_jobs(
                     _sanitize_pdf_text(_keep_marker(block.text, candidate)),
                 )
                 prepared = _ensure_source_numbers(block.text, prepared)
+                prepared = _apply_ru_banner_glossary(block.text, prepared, target_lang)
                 translations[id(block)] = prepared
                 if _equivalent(block.text, prepared):
                     continue
