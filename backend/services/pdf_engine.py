@@ -81,7 +81,10 @@ _LATIN_TITLE_RE = re.compile(
 
 TRANSLATION_PROFILES = ("general", "legal", "technical", "marketplace")
 _PROFILE_HINTS = {
-    "general": "",
+    "general": (
+        " Translate journal titles, abstracts, section headings and figure/table captions fully. "
+        "Keep chemical element symbols, alloy codes (e.g. AXMZ1000), DOI and URLs unchanged."
+    ),
     "legal": " Legal/contract register; keep party names and clause numbers.",
     "technical": " Datasheet style; keep units, model codes and tolerances.",
     "marketplace": " Short marketplace listing copy; keep brand names and SKUs.",
@@ -1545,7 +1548,18 @@ _RU_BANNER_GLOSSARY = {
     "PACKING LIST": "УПАКОВОЧНЫЙ ЛИСТ",
     "DELIVERY NOTE": "НАКЛАДНАЯ",
     "TOTAL": "ИТОГО",
+    "A B S T R A C T": "АННОТАЦИЯ",
+    "ABSTRACT": "АННОТАЦИЯ",
+    "A R T I C L E I N F O": "ИНФО О СТАТЬЕ",
+    "ARTICLE INFO": "ИНФО О СТАТЬЕ",
+    "A R T I C L E": "СТАТЬЯ",
+    "I N F O": "ИНФО",
+    "KEYWORDS": "КЛЮЧЕВЫЕ СЛОВА",
+    "K E Y W O R D S": "КЛЮЧЕВЫЕ СЛОВА",
 }
+
+# Explicit product/brand marks that must survive (not ordinary English words).
+_PROTECTED_LATIN_MARKS = frozenset({"pdfine"})
 
 
 def _apply_ru_banner_glossary(source: str, translated: str, target_lang: str) -> str:
@@ -1620,7 +1634,7 @@ def _ensure_source_numbers(source: str, translated: str) -> str:
     # Product brands / codes should survive; ordinary English words must not
     # block a good translation ("page-order" is not a brand).
     for token in _brand_tokens(src):
-        if token.lower() not in dst.lower() and token not in dst:
+        if not _identifier_present(token, dst):
             logger.warning(
                 "В переводе пропал идентификатор «%s» из «%s»; оставляю исходник",
                 token,
@@ -1628,10 +1642,30 @@ def _ensure_source_numbers(source: str, translated: str) -> str:
             )
             return source
 
-    if len(dst) < max(6, int(len(src) * 0.4)):
+    # Short table labels (Mg, Al, Bal) must not trip the length floor.
+    if len(src) >= 12 and len(dst) < max(6, int(len(src) * 0.4)):
         logger.warning("Перевод слишком короткий для «%s»; оставляю исходник", src[:80])
         return source
     return translated
+
+
+def _identifier_present(token: str, destination: str) -> bool:
+    """True if the brand/code survives, allowing «AZ-series» → «серия AZ»."""
+
+    dst = destination or ""
+    if token.lower() in dst.lower() or token in dst:
+        return True
+    parts = [part for part in re.split(r"[-_]", token) if part]
+    cores = [
+        part
+        for part in parts
+        if any(char.isdigit() for char in part)
+        or (part.isupper() and 2 <= len(part) <= 8)
+    ]
+    if not cores:
+        return False
+    lowered = dst.lower()
+    return all(core.lower() in lowered for core in cores)
 
 
 _COMMON_LATIN_WORDS = frozenset(
@@ -1715,7 +1749,11 @@ _COMMON_LATIN_WORDS = frozenset(
 
 
 def _is_protective_latin_token(token: str) -> bool:
-    """True for brands/SKUs that must survive; false for ordinary English labels."""
+    """True for brands/SKUs that must survive; false for ordinary English labels.
+
+    Do not treat every lowercase English word as a brand — that rolled back
+    whole academic paragraphs when the model correctly translated them.
+    """
 
     lower = token.lower()
     if lower in _COMMON_LATIN_WORDS:
@@ -1723,13 +1761,20 @@ def _is_protective_latin_token(token: str) -> bool:
     # Hyphenated lowercase compounds are phrases ("page-order"), not brands.
     if "-" in token and token == token.lower():
         return False
+    if lower in _PROTECTED_LATIN_MARKS:
+        return True
     if any(char.isdigit() for char in token):
         return True
     if token.isupper() and 2 <= len(token) <= 6:
         return True
-    # lowercase product marks like «pdfine»
-    if token.islower() and token.isascii() and token.isalpha() and len(token) >= 4:
-        return True
+    # Hyphenated codes: protect when a part is ALLCAPS or has digits (AZ-series, FFG-no).
+    if "-" in token or "_" in token:
+        parts = [part for part in re.split(r"[-_]", token) if part]
+        if any(any(char.isdigit() for char in part) for part in parts):
+            return True
+        if any(part.isupper() and 2 <= len(part) <= 8 for part in parts):
+            return True
+        return False
     # CamelCase / internal capitals (iPhone), not plain Title Case (Customer).
     if any(char.isupper() for char in token[1:]) and not token.isupper():
         return True
@@ -1787,6 +1832,34 @@ def _include_source_font_runs(
     return merged
 
 
+def _expects_cyrillic_ru(source: str, target_lang: str) -> bool:
+    """True when a RU target must produce Cyrillic for this Latin/CJK source."""
+
+    if (target_lang or "").lower() != "ru":
+        return False
+    stripped = source.strip()
+    if _has_cyrillic(stripped) and not _has_cjk(stripped):
+        return False
+    # Element symbols / table stubs (Mg, Al, Bal, wt. %) stay Latin.
+    compact = re.sub(r"[^A-Za-z]+", "", stripped)
+    if len(compact) <= 3 and compact.isalpha():
+        return False
+    return any(ch.isascii() and ch.isalpha() for ch in stripped) or _has_cjk(stripped)
+
+
+def _prepare_translated_text(
+    source: str,
+    candidate: str,
+    target_lang: str,
+) -> str:
+    prepared = _drop_parallel_latin(
+        source,
+        _sanitize_pdf_text(_keep_marker(source, candidate)),
+    )
+    prepared = _ensure_source_numbers(source, prepared)
+    return _apply_ru_banner_glossary(source, prepared, target_lang)
+
+
 def _translated_jobs(
     blocks: list[TextBlock],
     *,
@@ -1822,14 +1895,16 @@ def _translated_jobs(
                 target_lang=target_lang,
                 profile=profile,
             )
+            retry_source = source_lang
+            if source_lang.lower() == "auto" and not any(
+                _has_cjk(text) for text in mapping.values()
+            ):
+                retry_source = "en"
             if _echoed_source(mapping, translated_map, target_lang=target_lang):
                 logger.warning(
                     "Модель вернула страницу %s почти без перевода, повторяю запрос",
                     page_index + 1,
                 )
-                retry_source = source_lang
-                if source_lang.lower() == "auto" and not any(_has_cjk(text) for text in mapping.values()):
-                    retry_source = "en"
                 translated_map = translator.translate_page(
                     mapping,
                     page_number=page_index + 1,
@@ -1837,6 +1912,34 @@ def _translated_jobs(
                     target_lang=target_lang,
                     profile=profile,
                 )
+
+            # Per-fragment retry when RU still has no Cyrillic.
+            stale: dict[str, str] = {}
+            for index, block in enumerate(page_blocks):
+                key = str(index)
+                candidate = (translated_map.get(key) or "").strip()
+                prepared = _prepare_translated_text(block.text, candidate, target_lang)
+                if _expects_cyrillic_ru(block.text, target_lang) and (
+                    not _has_cyrillic(prepared) or _equivalent(block.text, prepared)
+                ):
+                    stale[key] = block.text
+            if stale:
+                logger.warning(
+                    "На странице %s без кириллицы: %s фрагм., повторяю по одному",
+                    page_index + 1,
+                    len(stale),
+                )
+                for key, source_text in stale.items():
+                    single = translator.translate_page(
+                        {key: source_text},
+                        page_number=page_index + 1,
+                        source_lang=retry_source,
+                        target_lang=target_lang,
+                        profile=profile,
+                    )
+                    if key in single and single[key].strip():
+                        translated_map[key] = single[key]
+
             for index, block in enumerate(page_blocks):
                 candidate = translated_map.get(str(index), "")
                 if not candidate.strip():
@@ -1845,13 +1948,17 @@ def _translated_jobs(
                         block.page_index + 1,
                     )
                     continue
-                prepared = _drop_parallel_latin(
-                    block.text,
-                    _sanitize_pdf_text(_keep_marker(block.text, candidate)),
-                )
-                prepared = _ensure_source_numbers(block.text, prepared)
-                prepared = _apply_ru_banner_glossary(block.text, prepared, target_lang)
+                prepared = _prepare_translated_text(block.text, candidate, target_lang)
                 translations[id(block)] = prepared
+                if _expects_cyrillic_ru(block.text, target_lang) and (
+                    not _has_cyrillic(prepared) or _equivalent(block.text, prepared)
+                ):
+                    logger.warning(
+                        "Фрагмент стр.%s остался без русского перевода: «%s»",
+                        block.page_index + 1,
+                        block.text[:80],
+                    )
+                    continue
                 if _equivalent(block.text, prepared):
                     continue
                 jobs.append((block, prepared))
@@ -2088,7 +2195,8 @@ def _chat_payload(
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
             "Translate ordinary English words around a brand; keep the brand token itself. "
-            "Do not leave English invoice/UI labels untranslated when the target is Russian. "
+            "Do not leave English invoice/UI labels, journal titles or abstracts untranslated when the target is Russian. "
+            'Spaced headings like "A B S T R A C T" become a normal target word (e.g. "АННОТАЦИЯ"). '
             'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
             'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
             'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
@@ -2106,7 +2214,8 @@ def _chat_payload(
             "Preserve every digit, page number, brand name and identifier from the source; never drop them "
             "to shorten the line. Prefer a complete translation over a compact one. "
             "Translate ordinary English words around a brand; keep the brand token itself. "
-            "Do not leave English invoice/UI labels untranslated when the target is Russian. "
+            "Do not leave English invoice/UI labels, journal titles or abstracts untranslated when the target is Russian. "
+            'Spaced headings like "A B S T R A C T" become a normal target word (e.g. "АННОТАЦИЯ"). '
             'Example: "Test page 10 of 12" -> "Тестовая страница 10 из 12" (keep both numbers). '
             'Example: "pdfine page-order check" -> "проверка порядка страниц pdfine". '
             'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
@@ -2552,10 +2661,13 @@ def _replace_page_text(
 
 def _expanded_rect(block: TextBlock, page: pymupdf.Page) -> pymupdf.Rect | None:
     rect = pymupdf.Rect(block.bbox)
-    rect.x0 -= 0.25
-    rect.y0 -= 0.25
-    rect.x1 += 0.25
-    rect.y1 += 0.25
+    # Thin affiliation / footnote lines often leave glyph halos after redact.
+    pad_x = 0.35
+    pad_y = 0.45 if (not block.in_table and block.font_size <= 8.5 and len(block.text) >= 40) else 0.3
+    rect.x0 -= pad_x
+    rect.y0 -= pad_y
+    rect.x1 += pad_x
+    rect.y1 += pad_y
     rect &= page.rect
     if rect.is_empty or rect.width < 1 or rect.height < 1:
         return None
