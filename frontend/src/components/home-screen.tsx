@@ -288,11 +288,11 @@ export function HomeScreen() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:contents">
-          <div className="min-w-0 lg:order-1">
+        <div className="grid grid-cols-2 items-stretch gap-2 sm:gap-3 lg:contents">
+          <div className="flex min-w-0 lg:order-1">
             <DocumentSheet locale="zh" caption="До (CN)" compact />
           </div>
-          <div className="min-w-0 lg:order-3">
+          <div className="flex min-w-0 lg:order-3">
             <DocumentSheet locale="ru" caption="После (RU)" compact />
           </div>
         </div>
