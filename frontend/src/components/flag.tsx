@@ -57,6 +57,7 @@ export function Flag({ code }: { code: string }) {
     );
   }
   if (code === "en") {
+    // Simplified Union Jack (not a Nordic cross).
     return (
       <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
         <defs>
@@ -66,10 +67,16 @@ export function Flag({ code }: { code: string }) {
         </defs>
         <g clipPath="url(#flag-en)">
           <rect width="18" height="18" fill="#012169" />
-          <rect x="7" width="4" height="18" fill="#ffffff" />
-          <rect y="7" width="18" height="4" fill="#ffffff" />
-          <rect x="8" width="2" height="18" fill="#C8102E" />
-          <rect y="8" width="18" height="2" fill="#C8102E" />
+          {/* White diagonals (St Andrew) */}
+          <path d="M0 0 L18 18 M18 0 L0 18" stroke="#ffffff" strokeWidth="3.2" />
+          {/* Red diagonals (St Patrick) */}
+          <path d="M0 0 L18 18" stroke="#C8102E" strokeWidth="1.4" />
+          <path d="M18 0 L0 18" stroke="#C8102E" strokeWidth="1.4" />
+          {/* White + red cross (St George) */}
+          <rect x="6.5" width="5" height="18" fill="#ffffff" />
+          <rect y="6.5" width="18" height="5" fill="#ffffff" />
+          <rect x="7.5" width="3" height="18" fill="#C8102E" />
+          <rect y="7.5" width="18" height="3" fill="#C8102E" />
         </g>
       </svg>
     );
@@ -88,11 +95,25 @@ export function Flag({ code }: { code: string }) {
     );
   }
   if (code === "ko") {
+    // South Korea: white field + red/blue taegeuk (not Laos).
     return (
       <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
-        <circle cx="9" cy="9" r="9" fill="#ffffff" />
-        <path d="M9 5.2a3.8 3.8 0 0 1 0 7.6 1.9 1.9 0 0 1 0-3.8 1.9 1.9 0 0 0 0-3.8z" fill="#CD2E3A" />
-        <path d="M9 5.2a1.9 1.9 0 0 1 0 3.8 1.9 1.9 0 0 1 0 3.8 3.8 3.8 0 0 1 0-7.6z" fill="#0047A0" />
+        <defs>
+          <clipPath id="flag-ko">
+            <circle cx="9" cy="9" r="9" />
+          </clipPath>
+        </defs>
+        <g clipPath="url(#flag-ko)">
+          <rect width="18" height="18" fill="#ffffff" />
+          {/* Taegeuk */}
+          <path d="M9 4.2a4.8 4.8 0 0 1 0 9.6 2.4 2.4 0 0 0 0-4.8 2.4 2.4 0 0 1 0-4.8z" fill="#CD2E3A" />
+          <path d="M9 4.2a2.4 2.4 0 0 0 0 4.8 2.4 2.4 0 0 1 0 4.8 4.8 4.8 0 0 1 0-9.6z" fill="#0047A0" />
+          {/* Tiny trigram hints */}
+          <g stroke="#000000" strokeWidth="0.7" strokeLinecap="round">
+            <path d="M3.2 5.2h2.6M3.2 6.2h2.6M3.2 7.2h2.6" />
+            <path d="M12.2 10.8h2.6M12.2 11.8h1M13.8 11.8h1M12.2 12.8h2.6" />
+          </g>
+        </g>
       </svg>
     );
   }
