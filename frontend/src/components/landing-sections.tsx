@@ -139,19 +139,19 @@ export function LandingSections({
       : "";
 
   return (
-    <div className="mx-auto w-full max-w-[1180px] space-y-16 pb-10 pt-12 sm:space-y-20">
+    <div className="mx-auto w-full max-w-[1180px] space-y-12 pb-8 pt-8 sm:space-y-20 sm:pb-10 sm:pt-12">
       <section id="examples" className="scroll-mt-8">
-        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+        <h2 className="text-center text-xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
           Реальные примеры перевода
         </h2>
-        <p className="mx-auto mt-2 max-w-2xl text-center text-[#66737D]">
+        <p className="mx-auto mt-2 max-w-2xl px-1 text-center text-sm text-[#66737D] sm:text-base">
           Скачайте исходник и перевод — проверьте таблицы, числа и выделяемость текста сами.
         </p>
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <div className="mt-5 flex flex-col items-stretch justify-center gap-2 sm:mt-6 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a
             href={DEMO_SOURCE_HREF}
             download
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-[#1B242C] ring-1 ring-[#E6EBEF]"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-[#1B242C] ring-1 ring-[#E6EBEF]"
           >
             <Download className="size-4" />
             Исходный PDF
@@ -159,13 +159,13 @@ export function LandingSections({
           <a
             href={DEMO_TRANSLATED_HREF}
             download
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white"
           >
             <Download className="size-4" />
             Переведённый PDF
           </a>
         </div>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
           {EXAMPLES.map((item) => (
             <article
               key={item.title}
@@ -179,10 +179,10 @@ export function LandingSections({
       </section>
 
       <section id="how" className="scroll-mt-8">
-        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+        <h2 className="text-center text-xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
           Как работает
         </h2>
-        <ol className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <ol className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
           {STEPS.map((step, index) => (
             <li
               key={step.title}
@@ -206,13 +206,13 @@ export function LandingSections({
       </section>
 
       <section id="pricing" className="scroll-mt-8">
-        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+        <h2 className="text-center text-xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
           Стоимость
         </h2>
-        <p className="mx-auto mt-2 max-w-xl text-center text-[#66737D]">
+        <p className="mx-auto mt-2 max-w-xl text-center text-sm text-[#66737D] sm:text-base">
           От ~{PAGE_RATE_RUB} ₽ за страницу. Пакеты не сгорают.
         </p>
-        <div className="mt-8 grid gap-3 sm:grid-cols-3">
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3">
           {PAGE_PACKAGES.map((item) => (
             <article
               key={item.id}
@@ -269,13 +269,13 @@ export function LandingSections({
       </section>
 
       <section id="security" className="scroll-mt-8">
-        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+        <h2 className="text-center text-xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
           Безопасность документов
         </h2>
-        <p className="mx-auto mt-2 max-w-2xl text-center text-[#66737D]">
+        <p className="mx-auto mt-2 max-w-2xl text-center text-sm text-[#66737D] sm:text-base">
           Без обещаний, которые нельзя технически гарантировать.
         </p>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2">
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
           {SECURITY.map((item) => (
             <article key={item.title} className="rounded-2xl bg-white p-5 ring-1 ring-black/[0.04]">
               <div className="flex items-center gap-2 text-[#18757E]">
@@ -295,10 +295,10 @@ export function LandingSections({
       </section>
 
       <section id="faq" className="scroll-mt-8">
-        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+        <h2 className="text-center text-xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
           Частые вопросы
         </h2>
-        <div className="mx-auto mt-8 max-w-3xl space-y-3">
+        <div className="mx-auto mt-6 max-w-3xl space-y-2.5 sm:mt-8 sm:space-y-3">
           {FAQ.map((item) => (
             <details
               key={item.q}
@@ -316,8 +316,8 @@ export function LandingSections({
         </div>
       </section>
 
-      <footer id="contacts" className="scroll-mt-8 border-t border-[#E6EBEF] pt-10">
-        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+      <footer id="contacts" className="scroll-mt-8 border-t border-[#E6EBEF] pt-8 sm:pt-10">
+        <div className="grid gap-6 sm:grid-cols-2 sm:gap-8 lg:grid-cols-4">
           <div>
             <p className="text-lg font-extrabold tracking-tight text-[#1B242C]">pdfine</p>
             <p className="mt-2 text-sm text-[#66737D]">

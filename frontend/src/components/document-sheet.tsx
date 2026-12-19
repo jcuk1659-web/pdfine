@@ -65,43 +65,134 @@ const COPY: Record<"zh" | "ru", SheetCopy> = {
   },
 };
 
-export function DocumentSheet({ locale, caption }: { locale: "zh" | "ru"; caption: string }) {
+export function DocumentSheet({
+  locale,
+  caption,
+  compact = false,
+}: {
+  locale: "zh" | "ru";
+  caption: string;
+  /** Tighter type and padding for mobile side-by-side previews. */
+  compact?: boolean;
+}) {
   const copy = COPY[locale];
   return (
-    <figure className="mx-auto w-full max-w-[360px]">
-      <figcaption className="mb-2 text-center text-[11px] font-semibold tracking-[0.08em] text-[#6A7681] uppercase">
+    <figure className={compact ? "mx-auto w-full min-w-0" : "mx-auto w-full max-w-[360px]"}>
+      <figcaption
+        className={
+          compact
+            ? "mb-1 text-center text-[9px] font-semibold tracking-[0.06em] text-[#6A7681] uppercase sm:mb-2 sm:text-[11px] sm:tracking-[0.08em]"
+            : "mb-2 text-center text-[11px] font-semibold tracking-[0.08em] text-[#6A7681] uppercase"
+        }
+      >
         {caption}
       </figcaption>
       <article
-        className="rounded-[22px] bg-white p-3.5 shadow-[0_18px_48px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-4"
+        className={
+          compact
+            ? "overflow-hidden rounded-[16px] bg-white p-2 shadow-[0_12px_32px_rgba(27,36,44,0.07)] ring-1 ring-black/[0.04] sm:rounded-[22px] sm:p-3.5 lg:p-4"
+            : "rounded-[22px] bg-white p-3.5 shadow-[0_18px_48px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-4"
+        }
         style={{ fontFamily: copy.font }}
       >
-        <header className="mb-2 flex items-start justify-between gap-3 border-b border-[#E6EBEF] pb-1.5 text-[8px] leading-tight text-[#8B97A2]">
-          <span>{copy.kickerLeft}</span>
+        <header
+          className={
+            compact
+              ? "mb-1 flex items-start justify-between gap-1 border-b border-[#E6EBEF] pb-1 text-[6.5px] leading-tight text-[#8B97A2] sm:mb-2 sm:gap-3 sm:pb-1.5 sm:text-[8px]"
+              : "mb-2 flex items-start justify-between gap-3 border-b border-[#E6EBEF] pb-1.5 text-[8px] leading-tight text-[#8B97A2]"
+          }
+        >
+          <span className="min-w-0 break-words">{copy.kickerLeft}</span>
           <span className="shrink-0 text-right">{copy.kickerRight}</span>
         </header>
-        <h3 className="text-[13px] leading-tight font-bold text-[#1B242C]">{copy.heading}</h3>
-        <p className="mt-1 text-[9.5px] leading-[1.45] text-[#3C4953]">{copy.lead}</p>
-        <div className="mt-1.5">
+        <h3
+          className={
+            compact
+              ? "text-[9px] leading-tight font-bold text-[#1B242C] sm:text-[13px]"
+              : "text-[13px] leading-tight font-bold text-[#1B242C]"
+          }
+        >
+          {copy.heading}
+        </h3>
+        <p
+          className={
+            compact
+              ? "mt-0.5 line-clamp-3 text-[7px] leading-[1.4] text-[#3C4953] sm:mt-1 sm:line-clamp-none sm:text-[9.5px] sm:leading-[1.45]"
+              : "mt-1 text-[9.5px] leading-[1.45] text-[#3C4953]"
+          }
+        >
+          {copy.lead}
+        </p>
+        <div className={compact ? "mt-1 sm:mt-1.5" : "mt-1.5"}>
           <GearboxDrawing />
         </div>
-        <p className="text-center text-[9px] text-[#4C5963]">{copy.figure}</p>
-        <p className="mt-0.5 text-[8px] leading-snug text-[#5C6973]">{copy.legend}</p>
-        <h3 className="mt-2.5 text-[13px] leading-tight font-bold text-[#1B242C]">{copy.section}</h3>
-        <p className="mt-1 text-[9.5px] leading-snug text-[#3C4953]">{copy.sectionLead}</p>
-        <p className="mt-1.5 text-center text-[8.5px] text-[#5C6973]">{copy.tableCaption}</p>
-        <table className="mt-1 w-full border-collapse text-[8.5px] text-[#243038]">
+        <p
+          className={
+            compact
+              ? "text-center text-[6.5px] text-[#4C5963] sm:text-[9px]"
+              : "text-center text-[9px] text-[#4C5963]"
+          }
+        >
+          {copy.figure}
+        </p>
+        <p
+          className={
+            compact
+              ? "mt-0.5 line-clamp-2 text-[6px] leading-snug text-[#5C6973] sm:line-clamp-none sm:text-[8px]"
+              : "mt-0.5 text-[8px] leading-snug text-[#5C6973]"
+          }
+        >
+          {copy.legend}
+        </p>
+        <h3
+          className={
+            compact
+              ? "mt-1.5 text-[9px] leading-tight font-bold text-[#1B242C] sm:mt-2.5 sm:text-[13px]"
+              : "mt-2.5 text-[13px] leading-tight font-bold text-[#1B242C]"
+          }
+        >
+          {copy.section}
+        </h3>
+        <p
+          className={
+            compact
+              ? "mt-0.5 line-clamp-2 text-[7px] leading-snug text-[#3C4953] sm:mt-1 sm:line-clamp-none sm:text-[9.5px]"
+              : "mt-1 text-[9.5px] leading-snug text-[#3C4953]"
+          }
+        >
+          {copy.sectionLead}
+        </p>
+        <p
+          className={
+            compact
+              ? "mt-1 text-center text-[6.5px] text-[#5C6973] sm:mt-1.5 sm:text-[8.5px]"
+              : "mt-1.5 text-center text-[8.5px] text-[#5C6973]"
+          }
+        >
+          {copy.tableCaption}
+        </p>
+        <table
+          className={
+            compact
+              ? "mt-0.5 w-full border-collapse text-[6.5px] text-[#243038] sm:mt-1 sm:text-[8.5px]"
+              : "mt-1 w-full border-collapse text-[8.5px] text-[#243038]"
+          }
+        >
           <thead>
             <tr className="bg-[#F3F6F8]">
-              <th className="border border-[#D5DEE5] px-1.5 py-1 text-left font-semibold">{copy.head[0]}</th>
-              <th className="w-[72px] border border-[#D5DEE5] px-1.5 py-1 text-left font-semibold">{copy.head[1]}</th>
+              <th className="border border-[#D5DEE5] px-1 py-0.5 text-left font-semibold sm:px-1.5 sm:py-1">
+                {copy.head[0]}
+              </th>
+              <th className="w-[28%] border border-[#D5DEE5] px-1 py-0.5 text-left font-semibold sm:w-[72px] sm:px-1.5 sm:py-1">
+                {copy.head[1]}
+              </th>
             </tr>
           </thead>
           <tbody>
             {copy.rows.map((row) => (
               <tr key={row[0]}>
-                <td className="border border-[#D5DEE5] px-1.5 py-0.5">{row[0]}</td>
-                <td className="border border-[#D5DEE5] px-1.5 py-0.5 tabular-nums">{row[1]}</td>
+                <td className="border border-[#D5DEE5] px-1 py-0.5 break-words sm:px-1.5">{row[0]}</td>
+                <td className="border border-[#D5DEE5] px-1 py-0.5 tabular-nums sm:px-1.5">{row[1]}</td>
               </tr>
             ))}
           </tbody>

@@ -49,11 +49,11 @@ function LanguageMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={label}
-        className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-3.5 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04]"
+        className="inline-flex h-9 max-w-[46vw] items-center gap-1.5 rounded-full bg-white px-2.5 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04] sm:h-10 sm:max-w-none sm:gap-2 sm:px-3.5"
       >
         <Flag code={current.code} />
-        {current.label}
-        <ChevronDown className="size-4 text-[#7B8794]" />
+        <span className="truncate">{current.label}</span>
+        <ChevronDown className="size-4 shrink-0 text-[#7B8794]" />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="min-w-44">
         {options.map((item) => (
@@ -137,7 +137,7 @@ export function HomeScreen() {
   }
 
   return (
-    <main className="relative min-h-screen bg-[#F8F9FA] px-4 py-6 sm:px-6 sm:py-8">
+    <main className="relative min-h-screen overflow-x-hidden bg-[#F8F9FA] px-3 py-5 sm:px-6 sm:py-8">
       <div className="mx-auto flex w-full max-w-[1180px] items-center justify-between gap-3">
         <nav className="hidden items-center gap-4 text-sm font-medium text-[#5E6A75] sm:flex">
           <a href="#examples" className="hover:text-[#18757E]">
@@ -157,7 +157,7 @@ export function HomeScreen() {
           <button
             type="button"
             onClick={() => setPricingOpen(true)}
-            className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-3.5 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04]"
+            className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-3 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04] sm:px-3.5"
           >
             <span className="size-2 rounded-full bg-[#18757E]" />
             {hasBalance && user && user.pages_balance > 0
@@ -167,15 +167,15 @@ export function HomeScreen() {
         </div>
       </div>
 
-      <header className="mx-auto mt-4 flex w-full max-w-[720px] flex-col items-center text-center">
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
+      <header className="mx-auto mt-3 flex w-full max-w-[720px] flex-col items-center text-center sm:mt-4">
+        <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:gap-2.5">
           <LanguageMenu
             label="Язык оригинала"
             value={sourceLang}
             options={SOURCE_LANGUAGES}
             onChange={setSourceLang}
           />
-          <ArrowRight className="size-5 text-[#18757E]" />
+          <ArrowRight className="size-4 shrink-0 text-[#18757E] sm:size-5" />
           <LanguageMenu
             label="Язык перевода"
             value={targetLang}
@@ -184,24 +184,26 @@ export function HomeScreen() {
           />
         </div>
 
-        <h1 className="mt-5 text-[2rem] leading-[1.1] font-extrabold tracking-[-0.035em] text-[#1B242C] sm:text-[2.45rem]">
+        <h1 className="mt-4 text-[1.7rem] leading-[1.12] font-extrabold tracking-[-0.035em] text-[#1B242C] sm:mt-5 sm:text-[2.45rem]">
           Перевод PDF
           <br />
           с сохранением <span className="text-[#18757E]">вёрстки</span>
         </h1>
-        <p className="mt-3 max-w-[32rem] text-[15px] leading-relaxed text-[#66737D] sm:text-base">
-          Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.
-          Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста.
+        <p className="mt-2.5 max-w-[32rem] text-[14px] leading-relaxed text-[#66737D] sm:mt-3 sm:text-base">
+          <span className="sm:hidden">
+            {target.result} PDF с таблицами и схемами. {freePages} {pagesWord(freePages)} бесплатно.
+          </span>
+          <span className="hidden sm:inline">
+            Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.
+            Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста.
+          </span>
         </p>
       </header>
 
-      <section className="mx-auto mt-8 grid w-full max-w-[1180px] items-center gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)_minmax(0,1fr)] lg:gap-6 xl:gap-8">
-        <div className="order-2 lg:order-1">
-          <DocumentSheet locale="zh" caption="До (CN)" />
-        </div>
-
-        <div className="order-1 flex justify-center lg:order-2" ref={uploadRef} id="upload">
-          <div className="w-full max-w-[340px] rounded-[28px] bg-white p-4 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-5">
+      {/* Mobile: upload then before/after side-by-side. Desktop: 3-col with sheets flanking upload. */}
+      <section className="mx-auto mt-6 flex w-full max-w-[1180px] flex-col gap-4 sm:mt-8 sm:gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)_minmax(0,1fr)] lg:items-center lg:gap-6 xl:gap-8">
+        <div className="mx-auto w-full max-w-[400px] lg:order-2" ref={uploadRef} id="upload">
+          <div className="w-full rounded-[24px] bg-white p-3.5 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:rounded-[28px] sm:p-5">
             <div
               onDragOver={(event) => {
                 event.preventDefault();
@@ -216,14 +218,14 @@ export function HomeScreen() {
               }}
               className={
                 dragOver
-                  ? "rounded-2xl border-2 border-dashed border-[#18757E] bg-[#F3FAFA] px-4 py-8 text-center"
-                  : "rounded-2xl border-2 border-dashed border-[#D5DEE6] bg-[#FBFCFD] px-4 py-8 text-center"
+                  ? "rounded-2xl border-2 border-dashed border-[#18757E] bg-[#F3FAFA] px-3 py-6 text-center sm:px-4 sm:py-8"
+                  : "rounded-2xl border-2 border-dashed border-[#D5DEE6] bg-[#FBFCFD] px-3 py-6 text-center sm:px-4 sm:py-8"
               }
             >
-              <div className="mx-auto grid size-12 place-items-center rounded-full bg-[#E7F3F4] text-[#18757E]">
-                {busy ? <Loader2 className="size-6 animate-spin" /> : <CloudUpload className="size-6" />}
+              <div className="mx-auto grid size-11 place-items-center rounded-full bg-[#E7F3F4] text-[#18757E] sm:size-12">
+                {busy ? <Loader2 className="size-5 animate-spin sm:size-6" /> : <CloudUpload className="size-5 sm:size-6" />}
               </div>
-              <p className="mt-3 text-base font-semibold text-[#1B242C]">
+              <p className="mt-2.5 text-[15px] font-semibold text-[#1B242C] sm:mt-3 sm:text-base">
                 {busy ? "Перевожу страницы…" : "Перетащите PDF сюда"}
               </p>
               <p className="mt-1 text-sm text-[#8B97A3]">
@@ -243,15 +245,22 @@ export function HomeScreen() {
               type="button"
               disabled={busy}
               onClick={() => inputRef.current?.click()}
-              className="mx-auto mt-4 flex h-12 w-full rounded-xl bg-[#18757E] px-6 text-base font-semibold text-white shadow-[0_10px_24px_rgba(24,117,126,0.28)] hover:bg-[#14656d]"
+              className="mx-auto mt-3 flex h-11 w-full rounded-xl bg-[#18757E] px-4 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(24,117,126,0.28)] hover:bg-[#14656d] sm:mt-4 sm:h-12 sm:px-6 sm:text-base"
             >
-              <FileText />
-              {busy
-                ? "Перевожу…"
-                : `Перевести ${freePages} ${pagesWord(freePages)} бесплатно`}
+              <FileText className="size-4 shrink-0 sm:size-5" />
+              {busy ? (
+                "Перевожу…"
+              ) : (
+                <>
+                  <span className="sm:hidden">Бесплатный перевод</span>
+                  <span className="hidden sm:inline">
+                    Перевести {freePages} {pagesWord(freePages)} бесплатно
+                  </span>
+                </>
+              )}
             </Button>
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="mt-3 grid grid-cols-2 gap-1.5 sm:mt-4 sm:gap-2">
               {PROFILES.map((item) => {
                 const active = item.id === profile;
                 return (
@@ -262,8 +271,8 @@ export function HomeScreen() {
                     onClick={() => setProfile(item.id)}
                     className={
                       active
-                        ? "h-9 rounded-full bg-[#E7F3F4] text-xs font-semibold text-[#18757E] ring-1 ring-[#18757E]/30"
-                        : "h-9 rounded-full bg-[#F4F6F8] text-xs font-medium text-[#4D5963]"
+                        ? "h-8 rounded-full bg-[#E7F3F4] text-[11px] font-semibold text-[#18757E] ring-1 ring-[#18757E]/30 sm:h-9 sm:text-xs"
+                        : "h-8 rounded-full bg-[#F4F6F8] text-[11px] font-medium text-[#4D5963] sm:h-9 sm:text-xs"
                     }
                   >
                     {item.label}
@@ -272,23 +281,31 @@ export function HomeScreen() {
               })}
             </div>
 
-            <p className="mt-3 text-center text-sm text-[#8B97A3]">
-              Дальше — от ~{PAGE_RATE_RUB} ₽/стр. · встроенный редактор
+            <p className="mt-2.5 text-center text-xs text-[#8B97A3] sm:mt-3 sm:text-sm">
+              Дальше — от ~{PAGE_RATE_RUB} ₽/стр. · редактор
             </p>
             {error ? <p className="mt-2 text-center text-sm text-[#B42318]">{error}</p> : null}
           </div>
         </div>
 
-        <div className="order-3">
-          <DocumentSheet locale="ru" caption="После (RU)" />
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:contents">
+          <div className="min-w-0 lg:order-1">
+            <DocumentSheet locale="zh" caption="До (CN)" compact />
+          </div>
+          <div className="min-w-0 lg:order-3">
+            <DocumentSheet locale="ru" caption="После (RU)" compact />
+          </div>
         </div>
       </section>
 
-      <ul className="mx-auto mt-10 grid w-full max-w-[1180px] gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <ul className="mx-auto mt-8 grid w-full max-w-[1180px] grid-cols-2 gap-2 sm:mt-10 sm:gap-3 xl:grid-cols-4">
         {FEATURES.map((item) => (
-          <li key={item} className="flex items-center justify-center gap-2.5 text-sm text-[#2C3842]">
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#18757E] text-white">
-              <Check className="size-3" strokeWidth={3} />
+          <li
+            key={item}
+            className="flex items-start gap-2 rounded-xl bg-white/70 px-2.5 py-2 text-left text-[12px] leading-snug text-[#2C3842] ring-1 ring-black/[0.03] sm:items-center sm:justify-center sm:bg-transparent sm:px-0 sm:py-0 sm:text-center sm:text-sm sm:ring-0"
+          >
+            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-[#18757E] text-white sm:mt-0 sm:size-5">
+              <Check className="size-2.5 sm:size-3" strokeWidth={3} />
             </span>
             {item}
           </li>
