@@ -94,21 +94,5 @@ export function Flag({ code }: { code: string }) {
       </svg>
     );
   }
-  if (code === "ko") {
-    // South Korea: white field + red/blue taegeuk (readable in 18px circle).
-    return (
-      <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
-        <circle cx="9" cy="9" r="9" fill="#ffffff" />
-        <path
-          fill="#CD2E3A"
-          d="M9 3.4A5.6 5.6 0 0 1 9 14.6A2.8 2.8 0 0 1 9 9A2.8 2.8 0 0 0 9 3.4Z"
-        />
-        <path
-          fill="#0047A0"
-          d="M9 3.4A5.6 5.6 0 0 0 9 14.6A2.8 2.8 0 0 0 9 9A2.8 2.8 0 0 1 9 3.4Z"
-        />
-      </svg>
-    );
-  }
   return <Stripes code={code} colors={["#18757E", "#F8F9FA", "#18757E"]} />;
 }

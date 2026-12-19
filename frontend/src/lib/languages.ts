@@ -13,7 +13,6 @@ export const SOURCE_LANGUAGES: LanguageOption[] = [
   { code: "fr", label: "Французский", flag: "🇫🇷", result: "французский" },
   { code: "es", label: "Испанский", flag: "🇪🇸", result: "испанский" },
   { code: "ja", label: "Японский", flag: "🇯🇵", result: "японский" },
-  { code: "ko", label: "Корейский", flag: "🇰🇷", result: "корейский" },
   { code: "uk", label: "Украинский", flag: "🇺🇦", result: "украинский" },
   { code: "kk", label: "Казахский", flag: "🇰🇿", result: "казахский" },
   { code: "ru", label: "Русский", flag: "🇷🇺", result: "русский" },
