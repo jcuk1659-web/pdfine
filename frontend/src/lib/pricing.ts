@@ -27,16 +27,33 @@ export const PAGE_PACKAGES: PagePackage[] = [
 /** Rough per-page rate from the entry pack (shown on the landing). */
 export const PAGE_RATE_RUB = Math.round(PAGE_PACKAGES[0].priceRub / PAGE_PACKAGES[0].pages);
 
-export function estimatePriceRub(pages: number): number {
-  const safe = Math.max(1, Math.min(5000, Math.floor(pages) || 1));
-  const pack = [...PAGE_PACKAGES].reverse().find((item) => safe >= item.pages);
-  if (pack && safe === pack.pages) return pack.priceRub;
-  // Prefer best pack that covers the volume, else extrapolate from entry rate.
+export type PriceEstimate = {
+  pages: number;
+  priceRub: number;
+  /** Cheapest pack (or pack count) that covers the volume. */
+  label: string;
+};
+
+/** Cheapest published pack that covers `pages`; above 600 — multiples of the large pack. */
+export function estimatePrice(pages: number): PriceEstimate {
+  const safe = Math.max(1, Math.min(5000, Math.floor(Number.isFinite(pages) ? pages : 1)));
   const covering = PAGE_PACKAGES.find((item) => item.pages >= safe);
   if (covering) {
-    const rate = covering.priceRub / covering.pages;
-    return Math.max(PAGE_PACKAGES[0].priceRub, Math.round(rate * safe));
+    return {
+      pages: safe,
+      priceRub: covering.priceRub,
+      label: `пакет ${covering.pages} стр.`,
+    };
   }
   const last = PAGE_PACKAGES[PAGE_PACKAGES.length - 1];
-  return Math.round((last.priceRub / last.pages) * safe);
+  const packs = Math.max(1, Math.ceil(safe / last.pages));
+  return {
+    pages: safe,
+    priceRub: packs * last.priceRub,
+    label: packs === 1 ? `пакет ${last.pages} стр.` : `${packs}× пакет ${last.pages} стр.`,
+  };
+}
+
+export function estimatePriceRub(pages: number): number {
+  return estimatePrice(pages).priceRub;
 }

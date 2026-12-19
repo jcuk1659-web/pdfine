@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { estimatePriceRub, PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
+import { estimatePrice, PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
 import { pagesWord } from "@/lib/languages";
 import {
   DEMO_SOURCE_HREF,
@@ -130,8 +130,11 @@ export function LandingSections({
   onOpenPricing,
   onScrollUpload,
 }: LandingSectionsProps) {
-  const [pages, setPages] = useState(30);
-  const estimate = useMemo(() => estimatePriceRub(pages), [pages]);
+  const [pagesInput, setPagesInput] = useState("30");
+  const estimate = useMemo(() => {
+    const parsed = Number.parseInt(pagesInput, 10);
+    return estimatePrice(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
+  }, [pagesInput]);
   const telegramHref = SUPPORT_TELEGRAM
     ? `https://t.me/${SUPPORT_TELEGRAM.replace(/^@/, "")}`
     : botUsername
@@ -238,24 +241,40 @@ export function LandingSections({
 
         <div className="mx-auto mt-8 max-w-lg rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]">
           <h3 className="font-bold text-[#1B242C]">Калькулятор</h3>
-          <p className="mt-1 text-sm text-[#66737D]">Укажите число страниц — ориентировочная цена пакета.</p>
-          <div className="mt-4 flex flex-wrap items-end gap-3">
-            <label className="flex flex-1 flex-col gap-1.5 text-sm text-[#5E6A75]">
+          <p className="mt-1 text-sm text-[#66737D]">
+            Сколько страниц нужно — покажем минимальный пакет, который это покрывает.
+          </p>
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+            <label className="flex flex-col gap-1.5 text-sm text-[#5E6A75]">
               Страниц
               <Input
                 type="number"
+                inputMode="numeric"
                 min={1}
                 max={5000}
-                value={pages}
-                onChange={(event) => setPages(Number(event.target.value) || 1)}
+                value={pagesInput}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  if (raw === "") {
+                    setPagesInput("");
+                    return;
+                  }
+                  const next = Number.parseInt(raw, 10);
+                  if (!Number.isFinite(next)) return;
+                  setPagesInput(String(Math.min(5000, Math.max(0, next))));
+                }}
+                onBlur={() => {
+                  if (!pagesInput || Number.parseInt(pagesInput, 10) < 1) setPagesInput("1");
+                }}
                 className="h-11 rounded-xl bg-[#F8F9FA]"
               />
             </label>
-            <div className="min-w-36">
-              <p className="text-sm text-[#5E6A75]">Ориентир</p>
-              <p className="text-2xl font-extrabold text-[#1B242C]">
-                {estimate.toLocaleString("ru-RU")} ₽
+            <div className="rounded-xl bg-[#F4F7F8] px-4 py-3 sm:min-w-40">
+              <p className="text-xs tracking-wide text-[#6A7681] uppercase">К оплате</p>
+              <p className="mt-0.5 text-2xl font-extrabold text-[#1B242C]">
+                {estimate.priceRub.toLocaleString("ru-RU")} ₽
               </p>
+              <p className="mt-0.5 text-xs text-[#5E6A75]">{estimate.label}</p>
             </div>
           </div>
           <Button
