@@ -396,7 +396,7 @@ export function LandingSections({
           </div>
         </div>
         <p className="mt-8 text-center text-xs text-[#8B97A3]">
-          © {new Date().getFullYear()} pdfine. Перевод через сторонний AI API — учитывайте конфиденциальность документов.
+          © 2026 pdfine. Перевод через сторонний AI API — учитывайте конфиденциальность документов.
         </p>
       </footer>
     </div>
