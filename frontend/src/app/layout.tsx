@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
+
+import { SITE_NAME, SITE_URL } from "@/lib/site";
+
 import "./globals.css";
 
 const manrope = Manrope({
@@ -8,9 +11,29 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "Перевод технических PDF",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: `${SITE_NAME} — перевод PDF с сохранением вёрстки`,
+    template: `%s · ${SITE_NAME}`,
+  },
   description:
-    "Перевод технических и бизнес-PDF с сохранением таблиц, схем и вёрстки.",
+    "Перевод PDF с сохранением таблиц, схем и вёрстки. Бесплатная проба, встроенный редактор, OCR для сканов.",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    locale: "ru_RU",
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    title: `${SITE_NAME} — перевод PDF с сохранением вёрстки`,
+    description:
+      "Загрузите документ и получите перевод с таблицами и схемами на месте. Первые страницы бесплатно.",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

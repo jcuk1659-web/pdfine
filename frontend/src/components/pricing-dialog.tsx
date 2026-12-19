@@ -13,20 +13,8 @@ import {
 } from "@/components/ui/dialog";
 import { loadUser, rememberToken, sessionToken } from "@/lib/api";
 import { pagesWord } from "@/lib/languages";
+import { PAGE_PACKAGES } from "@/lib/pricing";
 import type { UserMe } from "@/lib/types";
-
-const PACKAGES = [
-  { id: "30", pages: 30, price: "290 ₽", note: "Для разовой инструкции" },
-  {
-    id: "150",
-    pages: 150,
-    price: "790 ₽",
-    note: "+ 30 дней Pro-редактора",
-    badge: "Хит продаж",
-    featured: true,
-  },
-  { id: "600", pages: 600, price: "2 490 ₽", note: "Для каталогов и серий" },
-] as const;
 
 type PricingDialogProps = {
   open: boolean;
@@ -117,16 +105,16 @@ export function PricingDialog({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          {PACKAGES.map((item) => (
+          {PAGE_PACKAGES.map((item) => (
             <article
               key={item.id}
               className={
-                "featured" in item && item.featured
+                item.featured
                   ? "relative rounded-2xl bg-white p-4 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E]"
                   : "rounded-2xl bg-white p-4 ring-1 ring-[#E6EBEF]"
               }
             >
-              {"badge" in item && item.badge ? (
+              {item.badge ? (
                 <span className="absolute -top-2.5 right-3 rounded-full bg-[#18757E] px-2.5 py-0.5 text-[11px] font-semibold text-white">
                   {item.badge}
                 </span>

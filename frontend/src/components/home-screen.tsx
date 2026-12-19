@@ -6,6 +6,7 @@ import { ArrowRight, Check, ChevronDown, CloudUpload, FileText, Loader2 } from "
 
 import { DocumentSheet } from "@/components/document-sheet";
 import { Flag } from "@/components/flag";
+import { LandingSections } from "@/components/landing-sections";
 import { PricingDialog } from "@/components/pricing-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,13 +23,14 @@ import {
   pagesWord,
   type LanguageOption,
 } from "@/lib/languages";
+import { PAGE_RATE_RUB } from "@/lib/pricing";
 import type { PublicConfig, UserMe } from "@/lib/types";
 
 const FEATURES = [
   "Таблицы сохраняются",
   "Чертежи и схемы не ломаются",
   "Поддержка сложной вёрстки",
-  "Подходит для инструкций и мануалов",
+  "Встроенный редактор текста",
 ];
 
 function LanguageMenu({
@@ -68,6 +70,7 @@ function LanguageMenu({
 export function HomeScreen() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<HTMLDivElement>(null);
   const [sourceLang, setSourceLang] = useState("auto");
   const [targetLang, setTargetLang] = useState("ru");
   const [profile, setProfile] = useState<(typeof PROFILES)[number]["id"]>("general");
@@ -97,6 +100,7 @@ export function HomeScreen() {
 
   const target = TARGET_LANGUAGES.find((item) => item.code === targetLang) ?? TARGET_LANGUAGES[0];
   const freePages = config?.guest_free_pages ?? 3;
+  const hasBalance = typeof user?.pages_balance === "number";
 
   async function sendFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
@@ -128,20 +132,42 @@ export function HomeScreen() {
     if (file) void sendFile(file);
   }
 
+  function scrollToUpload() {
+    uploadRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   return (
     <main className="relative min-h-screen bg-[#F8F9FA] px-4 py-6 sm:px-6 sm:py-8">
-      <div className="mx-auto flex w-full max-w-[1180px] justify-end">
-        <button
-          type="button"
-          onClick={() => setPricingOpen(true)}
-          className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-3.5 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04]"
-        >
-          <span className="size-2 rounded-full bg-[#18757E]" />
-          {user ? `${user.pages_balance} ${pagesWord(user.pages_balance)}` : "Баланс"}
-        </button>
+      <div className="mx-auto flex w-full max-w-[1180px] items-center justify-between gap-3">
+        <nav className="hidden items-center gap-4 text-sm font-medium text-[#5E6A75] sm:flex">
+          <a href="#examples" className="hover:text-[#18757E]">
+            Примеры
+          </a>
+          <a href="#pricing" className="hover:text-[#18757E]">
+            Цены
+          </a>
+          <a href="#faq" className="hover:text-[#18757E]">
+            FAQ
+          </a>
+          <a href="#contacts" className="hover:text-[#18757E]">
+            Контакты
+          </a>
+        </nav>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPricingOpen(true)}
+            className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-3.5 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04]"
+          >
+            <span className="size-2 rounded-full bg-[#18757E]" />
+            {hasBalance && user && user.pages_balance > 0
+              ? `${user.pages_balance} ${pagesWord(user.pages_balance)}`
+              : `от ${PAGE_RATE_RUB} ₽/стр`}
+          </button>
+        </div>
       </div>
 
-      <header className="mx-auto mt-2 flex w-full max-w-[720px] flex-col items-center text-center">
+      <header className="mx-auto mt-4 flex w-full max-w-[720px] flex-col items-center text-center">
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <LanguageMenu
             label="Язык оригинала"
@@ -159,12 +185,13 @@ export function HomeScreen() {
         </div>
 
         <h1 className="mt-5 text-[2rem] leading-[1.1] font-extrabold tracking-[-0.035em] text-[#1B242C] sm:text-[2.45rem]">
-          Перевод технических PDF
+          Перевод PDF
           <br />
           с сохранением <span className="text-[#18757E]">вёрстки</span>
         </h1>
         <p className="mt-3 max-w-[32rem] text-[15px] leading-relaxed text-[#66737D] sm:text-base">
-          Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами
+          Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.
+          Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста.
         </p>
       </header>
 
@@ -173,7 +200,7 @@ export function HomeScreen() {
           <DocumentSheet locale="zh" caption="До (CN)" />
         </div>
 
-        <div className="order-1 flex justify-center lg:order-2">
+        <div className="order-1 flex justify-center lg:order-2" ref={uploadRef} id="upload">
           <div className="w-full max-w-[340px] rounded-[28px] bg-white p-4 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-5">
             <div
               onDragOver={(event) => {
@@ -216,10 +243,12 @@ export function HomeScreen() {
               type="button"
               disabled={busy}
               onClick={() => inputRef.current?.click()}
-              className="mx-auto mt-4 flex h-12 w-full rounded-xl bg-[#18757E] px-8 text-base font-semibold text-white shadow-[0_10px_24px_rgba(24,117,126,0.28)] hover:bg-[#14656d]"
+              className="mx-auto mt-4 flex h-12 w-full rounded-xl bg-[#18757E] px-6 text-base font-semibold text-white shadow-[0_10px_24px_rgba(24,117,126,0.28)] hover:bg-[#14656d]"
             >
               <FileText />
-              Загрузить PDF
+              {busy
+                ? "Перевожу…"
+                : `Перевести ${freePages} ${pagesWord(freePages)} бесплатно`}
             </Button>
 
             <div className="mt-4 grid grid-cols-2 gap-2">
@@ -244,7 +273,7 @@ export function HomeScreen() {
             </div>
 
             <p className="mt-3 text-center text-sm text-[#8B97A3]">
-              Первые {freePages} {pagesWord(freePages)} бесплатно
+              Дальше — от ~{PAGE_RATE_RUB} ₽/стр. · встроенный редактор
             </p>
             {error ? <p className="mt-2 text-center text-sm text-[#B42318]">{error}</p> : null}
           </div>
@@ -265,6 +294,13 @@ export function HomeScreen() {
           </li>
         ))}
       </ul>
+
+      <LandingSections
+        freePages={freePages}
+        botUsername={config?.telegram_bot_username ?? ""}
+        onOpenPricing={() => setPricingOpen(true)}
+        onScrollUpload={scrollToUpload}
+      />
 
       <PricingDialog
         open={pricingOpen}

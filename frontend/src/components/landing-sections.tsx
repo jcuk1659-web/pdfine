@@ -1,0 +1,404 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Check, Download, Lock, MessageCircle, Shield } from "lucide-react";
+import Link from "next/link";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { estimatePriceRub, PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
+import { pagesWord } from "@/lib/languages";
+import {
+  DEMO_SOURCE_HREF,
+  DEMO_TRANSLATED_HREF,
+  LEGAL_ENTITY,
+  MAX_UPLOAD_MB,
+  SUPPORT_EMAIL,
+  SUPPORT_TELEGRAM,
+} from "@/lib/site";
+
+const EXAMPLES = [
+  {
+    title: "Инструкция / мануал",
+    text: "Таблицы параметров, подписи к схемам, единицы измерения на месте.",
+  },
+  {
+    title: "Чертёж и спецификация",
+    text: "Векторная графика и номера позиций не затираются белым слоем.",
+  },
+  {
+    title: "Каталог",
+    text: "Ячейки и колонки сохраняют сетку; цены и артикулы не «плывут».",
+  },
+  {
+    title: "Договор / B2B",
+    text: "Юридический профиль бережнее к формулировкам и нумерации пунктов.",
+  },
+] as const;
+
+const STEPS = [
+  {
+    title: "Загрузка PDF",
+    text: "Перетащите файл или выберите с диска. Поддерживаются текстовые PDF и сканы с OCR.",
+  },
+  {
+    title: "Бесплатная проба",
+    text: "Первые страницы переводятся без оплаты — сразу видно качество вёрстки.",
+  },
+  {
+    title: "Редактор",
+    text: "Правите блоки прямо на странице: текст, размер, выравнивание.",
+  },
+  {
+    title: "Оплата и скачивание",
+    text: "Докупаете страницы пакетом и забираете готовый PDF.",
+  },
+] as const;
+
+const SECURITY = [
+  {
+    title: "Где обрабатывается текст",
+    text: "Фрагменты документа уходят в OpenAI-совместимый API перевода (например DeepSeek). Это не локальный офлайн-перевод.",
+  },
+  {
+    title: "Хранение файлов",
+    text: "Загрузки лежат на нашем сервере, пока идёт задача и пока открыт редактор. Не обещаем «нулевого следа» у провайдера модели.",
+  },
+  {
+    title: "Удаление",
+    text: "Временные staging-файлы снимаются после обработки. Готовые результаты можно скачать; долгосрочный архив документов мы не продаём как продукт.",
+  },
+  {
+    title: "OCR и сканы",
+    text: "Сканы без текстового слоя распознаются (OCR). Качество зависит от разрешения и шума на странице.",
+  },
+] as const;
+
+const FAQ = [
+  {
+    q: "Сколько стоит перевод одной страницы?",
+    a: `Ориентир от ~${PAGE_RATE_RUB} ₽/стр. по пакету ${PAGE_PACKAGES[0].pages} стр. за ${PAGE_PACKAGES[0].price}. Выгоднее брать пакеты 150 и 600 страниц.`,
+  },
+  {
+    q: "Что входит в бесплатную пробу?",
+    a: "Несколько первых страниц нового гостевого аккаунта переводятся без оплаты, чтобы проверить качество на вашем файле.",
+  },
+  {
+    q: "Сохраняются ли таблицы и чертежи?",
+    a: "Да: перевод идёт по текстовым блокам в исходных координатах. Картинки и линии таблиц не заменяются одним текстовым слоем.",
+  },
+  {
+    q: "Работают ли сканы?",
+    a: "Да, через OCR. Если текстового слоя нет, движок распознаёт страницу; на очень «грязных» сканах качество ниже.",
+  },
+  {
+    q: "Какой максимальный размер файла?",
+    a: `До ${MAX_UPLOAD_MB} МБ на загрузку. Объём перевода ограничен балансом страниц.`,
+  },
+  {
+    q: "Куда уходят мои документы?",
+    a: "Файл обрабатывается на сервере pdfine; текст фрагментов передаётся в API модели для перевода. Не загружайте то, что нельзя отдавать стороннему AI.",
+  },
+  {
+    q: "Есть ли встроенный редактор?",
+    a: "Да. После перевода можно править блоки и скачать обновлённый PDF.",
+  },
+  {
+    q: "Как купить страницы?",
+    a: "Через Telegram-бота (кнопка «Цены» / «Купить»). Оплата на сайте донастраивается — актуальный статус смотрите в диалоге тарифов.",
+  },
+  {
+    q: "Что если перевод неудачный?",
+    a: "Сначала используйте бесплатную пробу. Если после оплаты результат неприемлем — напишите в поддержку с примером страницы; разберём кейс вручную.",
+  },
+  {
+    q: "Есть ли договор и закрывающие для юрлиц?",
+    a: "Базовый сервис рассчитан на быстрые пакеты. Для счета и закрывающих документов свяжитесь с поддержкой — уточним формат под ваш объём.",
+  },
+] as const;
+
+type LandingSectionsProps = {
+  freePages: number;
+  botUsername: string;
+  onOpenPricing: () => void;
+  onScrollUpload: () => void;
+};
+
+export function LandingSections({
+  freePages,
+  botUsername,
+  onOpenPricing,
+  onScrollUpload,
+}: LandingSectionsProps) {
+  const [pages, setPages] = useState(30);
+  const estimate = useMemo(() => estimatePriceRub(pages), [pages]);
+  const telegramHref = SUPPORT_TELEGRAM
+    ? `https://t.me/${SUPPORT_TELEGRAM.replace(/^@/, "")}`
+    : botUsername
+      ? `https://t.me/${botUsername}`
+      : "";
+
+  return (
+    <div className="mx-auto w-full max-w-[1180px] space-y-16 pb-10 pt-12 sm:space-y-20">
+      <section id="examples" className="scroll-mt-8">
+        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+          Реальные примеры перевода
+        </h2>
+        <p className="mx-auto mt-2 max-w-2xl text-center text-[#66737D]">
+          Скачайте исходник и перевод — проверьте таблицы, числа и выделяемость текста сами.
+        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={DEMO_SOURCE_HREF}
+            download
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-[#1B242C] ring-1 ring-[#E6EBEF]"
+          >
+            <Download className="size-4" />
+            Исходный PDF
+          </a>
+          <a
+            href={DEMO_TRANSLATED_HREF}
+            download
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white"
+          >
+            <Download className="size-4" />
+            Переведённый PDF
+          </a>
+        </div>
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {EXAMPLES.map((item) => (
+            <article
+              key={item.title}
+              className="rounded-2xl bg-white p-5 shadow-[0_10px_28px_rgba(27,36,44,0.05)] ring-1 ring-black/[0.04]"
+            >
+              <h3 className="font-bold text-[#1B242C]">{item.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{item.text}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section id="how" className="scroll-mt-8">
+        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+          Как работает
+        </h2>
+        <ol className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {STEPS.map((step, index) => (
+            <li
+              key={step.title}
+              className="rounded-2xl bg-white p-5 ring-1 ring-black/[0.04]"
+            >
+              <span className="text-sm font-semibold text-[#18757E]">Шаг {index + 1}</span>
+              <h3 className="mt-1 font-bold text-[#1B242C]">{step.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{step.text}</p>
+            </li>
+          ))}
+        </ol>
+        <div className="mt-6 flex justify-center">
+          <Button
+            type="button"
+            onClick={onScrollUpload}
+            className="h-11 rounded-xl bg-[#18757E] px-6 font-semibold text-white hover:bg-[#14656d]"
+          >
+            Попробовать {freePages} {pagesWord(freePages)} бесплатно
+          </Button>
+        </div>
+      </section>
+
+      <section id="pricing" className="scroll-mt-8">
+        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+          Стоимость
+        </h2>
+        <p className="mx-auto mt-2 max-w-xl text-center text-[#66737D]">
+          От ~{PAGE_RATE_RUB} ₽ за страницу. Пакеты не сгорают.
+        </p>
+        <div className="mt-8 grid gap-3 sm:grid-cols-3">
+          {PAGE_PACKAGES.map((item) => (
+            <article
+              key={item.id}
+              className={
+                item.featured
+                  ? "relative rounded-2xl bg-white p-5 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E]"
+                  : "rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]"
+              }
+            >
+              {item.badge ? (
+                <span className="absolute -top-2.5 right-3 rounded-full bg-[#18757E] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                  {item.badge}
+                </span>
+              ) : null}
+              <p className="text-sm text-[#5E6A75]">
+                {item.pages} {pagesWord(item.pages)}
+              </p>
+              <p className="mt-1 text-2xl font-extrabold text-[#1B242C]">{item.price}</p>
+              <p className="mt-2 text-sm text-[#3C4953]">{item.note}</p>
+            </article>
+          ))}
+        </div>
+
+        <div className="mx-auto mt-8 max-w-lg rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]">
+          <h3 className="font-bold text-[#1B242C]">Калькулятор</h3>
+          <p className="mt-1 text-sm text-[#66737D]">Укажите число страниц — ориентировочная цена пакета.</p>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <label className="flex flex-1 flex-col gap-1.5 text-sm text-[#5E6A75]">
+              Страниц
+              <Input
+                type="number"
+                min={1}
+                max={5000}
+                value={pages}
+                onChange={(event) => setPages(Number(event.target.value) || 1)}
+                className="h-11 rounded-xl bg-[#F8F9FA]"
+              />
+            </label>
+            <div className="min-w-36">
+              <p className="text-sm text-[#5E6A75]">Ориентир</p>
+              <p className="text-2xl font-extrabold text-[#1B242C]">
+                {estimate.toLocaleString("ru-RU")} ₽
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            onClick={onOpenPricing}
+            className="mt-4 h-11 w-full rounded-xl bg-[#18757E] font-semibold text-white hover:bg-[#14656d]"
+          >
+            Открыть тарифы и оплату
+          </Button>
+        </div>
+      </section>
+
+      <section id="security" className="scroll-mt-8">
+        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+          Безопасность документов
+        </h2>
+        <p className="mx-auto mt-2 max-w-2xl text-center text-[#66737D]">
+          Без обещаний, которые нельзя технически гарантировать.
+        </p>
+        <div className="mt-8 grid gap-4 sm:grid-cols-2">
+          {SECURITY.map((item) => (
+            <article key={item.title} className="rounded-2xl bg-white p-5 ring-1 ring-black/[0.04]">
+              <div className="flex items-center gap-2 text-[#18757E]">
+                {item.title.includes("OCR") ? (
+                  <Shield className="size-4" />
+                ) : item.title.includes("Удаление") ? (
+                  <Lock className="size-4" />
+                ) : (
+                  <Shield className="size-4" />
+                )}
+                <h3 className="font-bold text-[#1B242C]">{item.title}</h3>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{item.text}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section id="faq" className="scroll-mt-8">
+        <h2 className="text-center text-2xl font-extrabold tracking-tight text-[#1B242C] sm:text-3xl">
+          Частые вопросы
+        </h2>
+        <div className="mx-auto mt-8 max-w-3xl space-y-3">
+          {FAQ.map((item) => (
+            <details
+              key={item.q}
+              className="group rounded-2xl bg-white p-4 ring-1 ring-black/[0.04] open:shadow-[0_10px_28px_rgba(27,36,44,0.05)]"
+            >
+              <summary className="cursor-pointer list-none font-semibold text-[#1B242C] [&::-webkit-details-marker]:hidden">
+                <span className="flex items-start justify-between gap-3">
+                  {item.q}
+                  <Check className="mt-0.5 size-4 shrink-0 text-[#18757E] opacity-0 group-open:opacity-100" />
+                </span>
+              </summary>
+              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{item.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <footer id="contacts" className="scroll-mt-8 border-t border-[#E6EBEF] pt-10">
+        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <p className="text-lg font-extrabold tracking-tight text-[#1B242C]">pdfine</p>
+            <p className="mt-2 text-sm text-[#66737D]">
+              Перевод PDF с сохранением вёрстки. Первые {freePages} {pagesWord(freePages)} — бесплатно.
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-[#1B242C]">Навигация</p>
+            <ul className="mt-2 space-y-1.5 text-sm text-[#5E6A75]">
+              <li>
+                <a href="#examples" className="hover:text-[#18757E]">
+                  Примеры
+                </a>
+              </li>
+              <li>
+                <a href="#pricing" className="hover:text-[#18757E]">
+                  Цены
+                </a>
+              </li>
+              <li>
+                <a href="#security" className="hover:text-[#18757E]">
+                  Безопасность
+                </a>
+              </li>
+              <li>
+                <a href="#faq" className="hover:text-[#18757E]">
+                  FAQ
+                </a>
+              </li>
+            </ul>
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-[#1B242C]">Документы</p>
+            <ul className="mt-2 space-y-1.5 text-sm text-[#5E6A75]">
+              <li>
+                <Link href="/offer" className="hover:text-[#18757E]">
+                  Оферта
+                </Link>
+              </li>
+              <li>
+                <Link href="/privacy" className="hover:text-[#18757E]">
+                  Политика конфиденциальности
+                </Link>
+              </li>
+            </ul>
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-[#1B242C]">Поддержка</p>
+            <ul className="mt-2 space-y-2 text-sm text-[#5E6A75]">
+              <li>
+                <a href={`mailto:${SUPPORT_EMAIL}`} className="hover:text-[#18757E]">
+                  {SUPPORT_EMAIL}
+                </a>
+              </li>
+              {telegramHref ? (
+                <li>
+                  <a
+                    href={telegramHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 hover:text-[#18757E]"
+                  >
+                    <MessageCircle className="size-4" />
+                    Telegram
+                  </a>
+                </li>
+              ) : null}
+            </ul>
+            {LEGAL_ENTITY ? (
+              <p className="mt-3 text-xs leading-relaxed text-[#8B97A3]">{LEGAL_ENTITY}</p>
+            ) : (
+              <p className="mt-3 text-xs leading-relaxed text-[#8B97A3]">
+                Реквизиты ИП/ООО появятся здесь после подтверждения.
+              </p>
+            )}
+          </div>
+        </div>
+        <p className="mt-8 text-center text-xs text-[#8B97A3]">
+          © {new Date().getFullYear()} pdfine. Перевод через сторонний AI API — учитывайте конфиденциальность документов.
+        </p>
+      </footer>
+    </div>
+  );
+}
