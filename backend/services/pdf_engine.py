@@ -82,8 +82,9 @@ _LATIN_TITLE_RE = re.compile(
 TRANSLATION_PROFILES = ("general", "legal", "technical", "marketplace")
 _PROFILE_HINTS = {
     "general": (
-        " Translate journal titles, abstracts, section headings and figure/table captions fully. "
-        "Keep chemical element symbols, alloy codes (e.g. AXMZ1000), DOI and URLs unchanged."
+        " Translate journal titles, abstracts, section headings, body paragraphs and "
+        "figure/table captions fully — never leave an English paragraph under a translated heading. "
+        "Keep chemical element symbols, alloy codes (e.g. AXMZ1000, EF-T6, DRX), DOI and URLs unchanged."
     ),
     "legal": " Legal/contract register; keep party names and clause numbers.",
     "technical": " Datasheet style; keep units, model codes and tolerances.",
@@ -1614,38 +1615,54 @@ def _bind_tokens(text: str) -> str:
 
 
 def _ensure_source_numbers(source: str, translated: str) -> str:
-    """Reject translations that drop digits or collapse the line."""
+    """Reject translations that drop digits or collapse the line.
+
+    When the model already produced real Cyrillic, keep it: rolling back to the
+    English source for a missing alloy code (EF-T6, DRX, …) leaves whole
+    academic paragraphs untranslated under Russian headings.
+    """
 
     src = source.strip()
     dst = translated.strip()
     if not dst:
         return source
 
+    keep_cyrillic = _has_cyrillic(dst) and not _equivalent(src, dst)
+
     numbers = re.findall(r"\d+", src)
     missing = [number for number in numbers if number not in dst]
     if missing:
         logger.warning(
-            "В переводе пропали числа %s из «%s»; оставляю исходник",
+            "В переводе пропали числа %s из «%s»%s",
             missing,
             src[:80],
+            "; оставляю русский перевод" if keep_cyrillic else "; оставляю исходник",
         )
-        return source
+        if not keep_cyrillic:
+            return source
 
     # Product brands / codes should survive; ordinary English words must not
     # block a good translation ("page-order" is not a brand).
     for token in _brand_tokens(src):
         if not _identifier_present(token, dst):
             logger.warning(
-                "В переводе пропал идентификатор «%s» из «%s»; оставляю исходник",
+                "В переводе пропал идентификатор «%s» из «%s»%s",
                 token,
                 src[:80],
+                "; оставляю русский перевод" if keep_cyrillic else "; оставляю исходник",
             )
-            return source
+            if not keep_cyrillic:
+                return source
 
     # Short table labels (Mg, Al, Bal) must not trip the length floor.
     if len(src) >= 12 and len(dst) < max(6, int(len(src) * 0.4)):
-        logger.warning("Перевод слишком короткий для «%s»; оставляю исходник", src[:80])
-        return source
+        logger.warning(
+            "Перевод слишком короткий для «%s»%s",
+            src[:80],
+            "; оставляю русский перевод" if keep_cyrillic and len(dst) >= 12 else "; оставляю исходник",
+        )
+        if not (keep_cyrillic and len(dst) >= 12):
+            return source
     return translated
 
 
@@ -1913,7 +1930,7 @@ def _translated_jobs(
                     profile=profile,
                 )
 
-            # Per-fragment retry when RU still has no Cyrillic.
+            # Per-fragment retry when RU still has no Cyrillic (echoed EN bodies).
             stale: dict[str, str] = {}
             for index, block in enumerate(page_blocks):
                 key = str(index)
@@ -1939,6 +1956,29 @@ def _translated_jobs(
                     )
                     if key in single and single[key].strip():
                         translated_map[key] = single[key]
+                # Second pass for stubborn echoes (long academic paragraphs).
+                still_stale: dict[str, str] = {}
+                for key, source_text in stale.items():
+                    candidate = (translated_map.get(key) or "").strip()
+                    prepared = _prepare_translated_text(source_text, candidate, target_lang)
+                    if not _has_cyrillic(prepared) or _equivalent(source_text, prepared):
+                        still_stale[key] = source_text
+                if still_stale:
+                    logger.warning(
+                        "На странице %s повторно без кириллицы: %s фрагм.",
+                        page_index + 1,
+                        len(still_stale),
+                    )
+                    for key, source_text in still_stale.items():
+                        single = translator.translate_page(
+                            {key: source_text},
+                            page_number=page_index + 1,
+                            source_lang="en" if retry_source == "auto" else retry_source,
+                            target_lang=target_lang,
+                            profile=profile,
+                        )
+                        if key in single and single[key].strip():
+                            translated_map[key] = single[key]
 
             for index, block in enumerate(page_blocks):
                 candidate = translated_map.get(str(index), "")
