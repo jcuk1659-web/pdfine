@@ -95,25 +95,18 @@ export function Flag({ code }: { code: string }) {
     );
   }
   if (code === "ko") {
-    // South Korea: white field + red/blue taegeuk (not Laos).
+    // South Korea: white field + red/blue taegeuk (readable in 18px circle).
     return (
       <svg viewBox="0 0 18 18" className={FLAG} aria-hidden>
-        <defs>
-          <clipPath id="flag-ko">
-            <circle cx="9" cy="9" r="9" />
-          </clipPath>
-        </defs>
-        <g clipPath="url(#flag-ko)">
-          <rect width="18" height="18" fill="#ffffff" />
-          {/* Taegeuk */}
-          <path d="M9 4.2a4.8 4.8 0 0 1 0 9.6 2.4 2.4 0 0 0 0-4.8 2.4 2.4 0 0 1 0-4.8z" fill="#CD2E3A" />
-          <path d="M9 4.2a2.4 2.4 0 0 0 0 4.8 2.4 2.4 0 0 1 0 4.8 4.8 4.8 0 0 1 0-9.6z" fill="#0047A0" />
-          {/* Tiny trigram hints */}
-          <g stroke="#000000" strokeWidth="0.7" strokeLinecap="round">
-            <path d="M3.2 5.2h2.6M3.2 6.2h2.6M3.2 7.2h2.6" />
-            <path d="M12.2 10.8h2.6M12.2 11.8h1M13.8 11.8h1M12.2 12.8h2.6" />
-          </g>
-        </g>
+        <circle cx="9" cy="9" r="9" fill="#ffffff" />
+        <path
+          fill="#CD2E3A"
+          d="M9 3.4A5.6 5.6 0 0 1 9 14.6A2.8 2.8 0 0 1 9 9A2.8 2.8 0 0 0 9 3.4Z"
+        />
+        <path
+          fill="#0047A0"
+          d="M9 3.4A5.6 5.6 0 0 0 9 14.6A2.8 2.8 0 0 0 9 9A2.8 2.8 0 0 1 9 3.4Z"
+        />
       </svg>
     );
   }
