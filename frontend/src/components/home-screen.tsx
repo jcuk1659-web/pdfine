@@ -27,8 +27,8 @@ import type { PublicConfig, UserMe } from "@/lib/types";
 const FEATURES = [
   "Таблицы сохраняются",
   "Чертежи и схемы не ломаются",
-  "Встроенный редактор текста",
-  "Подходит для каталогов и мануалов",
+  "Поддержка сложной вёрстки",
+  "Подходит для инструкций и мануалов",
 ];
 
 function LanguageMenu({
@@ -130,7 +130,7 @@ export function HomeScreen() {
 
   return (
     <main className="relative min-h-screen bg-[#F8F9FA] px-4 py-6 sm:px-6 sm:py-8">
-      <div className="mx-auto flex w-full max-w-[1240px] justify-end">
+      <div className="mx-auto flex w-full max-w-[1180px] justify-end">
         <button
           type="button"
           onClick={() => setPricingOpen(true)}
@@ -141,114 +141,112 @@ export function HomeScreen() {
         </button>
       </div>
 
-      <section className="mx-auto mt-4 grid w-full max-w-[1240px] items-center gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,420px)_minmax(0,1fr)] lg:gap-5 xl:gap-8">
+      <header className="mx-auto mt-2 flex w-full max-w-[720px] flex-col items-center text-center">
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <LanguageMenu
+            label="Язык оригинала"
+            value={sourceLang}
+            options={SOURCE_LANGUAGES}
+            onChange={setSourceLang}
+          />
+          <ArrowRight className="size-5 text-[#18757E]" />
+          <LanguageMenu
+            label="Язык перевода"
+            value={targetLang}
+            options={TARGET_LANGUAGES}
+            onChange={setTargetLang}
+          />
+        </div>
+
+        <h1 className="mt-5 text-[2rem] leading-[1.1] font-extrabold tracking-[-0.035em] text-[#1B242C] sm:text-[2.45rem]">
+          Перевод технических PDF
+          <br />
+          с сохранением <span className="text-[#18757E]">вёрстки</span>
+        </h1>
+        <p className="mt-3 max-w-[32rem] text-[15px] leading-relaxed text-[#66737D] sm:text-base">
+          Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами
+        </p>
+      </header>
+
+      <section className="mx-auto mt-8 grid w-full max-w-[1180px] items-center gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)_minmax(0,1fr)] lg:gap-6 xl:gap-8">
         <div className="order-2 lg:order-1">
           <DocumentSheet locale="zh" caption="До (CN)" />
         </div>
 
-        <div className="order-1 lg:order-2">
-          <div className="flex flex-col items-center text-center">
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <LanguageMenu
-                label="Язык оригинала"
-                value={sourceLang}
-                options={SOURCE_LANGUAGES}
-                onChange={setSourceLang}
-              />
-              <ArrowRight className="size-5 text-[#18757E]" />
-              <LanguageMenu
-                label="Язык перевода"
-                value={targetLang}
-                options={TARGET_LANGUAGES}
-                onChange={setTargetLang}
-              />
-            </div>
-
-            <h1 className="mt-6 text-[2.05rem] leading-[1.08] font-extrabold tracking-[-0.035em] text-[#1B242C] sm:text-[2.55rem]">
-              Перевод технических
-              <br />
-              и бизнес-PDF с сохранением
-              <br />
-              <span className="text-[#18757E]">вёрстки</span>
-            </h1>
-            <p className="mt-3 max-w-[34rem] text-[15px] leading-relaxed text-[#66737D] sm:text-base">
-              Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.
-            </p>
-
-            <div className="mt-6 w-full rounded-[28px] bg-white p-4 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-5">
-              <div
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragOver(true);
-                }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  setDragOver(false);
-                  const file = event.dataTransfer.files?.[0];
-                  if (file) void sendFile(file);
-                }}
-                className={
-                  dragOver
-                    ? "rounded-2xl border-2 border-dashed border-[#18757E] bg-[#F3FAFA] px-4 py-7"
-                    : "rounded-2xl border-2 border-dashed border-[#D5DEE6] bg-[#FBFCFD] px-4 py-7"
-                }
-              >
-                <div className="mx-auto grid size-12 place-items-center rounded-full bg-[#E7F3F4] text-[#18757E]">
-                  {busy ? <Loader2 className="size-6 animate-spin" /> : <CloudUpload className="size-6" />}
-                </div>
-                <p className="mt-3 text-base font-semibold text-[#1B242C]">
-                  {busy ? "Перевожу страницы…" : "Перетащите PDF сюда"}
-                </p>
-                <p className="mt-1 text-sm text-[#8B97A3]">
-                  {busy ? "Это может занять минуту" : "или нажмите кнопку ниже"}
-                </p>
+        <div className="order-1 flex justify-center lg:order-2">
+          <div className="w-full max-w-[340px] rounded-[28px] bg-white p-4 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-5">
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragOver(false);
+                const file = event.dataTransfer.files?.[0];
+                if (file) void sendFile(file);
+              }}
+              className={
+                dragOver
+                  ? "rounded-2xl border-2 border-dashed border-[#18757E] bg-[#F3FAFA] px-4 py-8 text-center"
+                  : "rounded-2xl border-2 border-dashed border-[#D5DEE6] bg-[#FBFCFD] px-4 py-8 text-center"
+              }
+            >
+              <div className="mx-auto grid size-12 place-items-center rounded-full bg-[#E7F3F4] text-[#18757E]">
+                {busy ? <Loader2 className="size-6 animate-spin" /> : <CloudUpload className="size-6" />}
               </div>
-
-              <input
-                ref={inputRef}
-                type="file"
-                accept="application/pdf,.pdf"
-                className="sr-only"
-                onChange={onPickFile}
-              />
-
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => inputRef.current?.click()}
-                className="mx-auto mt-4 flex h-12 rounded-xl bg-[#18757E] px-8 text-base font-semibold text-white shadow-[0_10px_24px_rgba(24,117,126,0.28)] hover:bg-[#14656d]"
-              >
-                <FileText />
-                Загрузить PDF
-              </Button>
-
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                {PROFILES.map((item) => {
-                  const active = item.id === profile;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setProfile(item.id)}
-                      className={
-                        active
-                          ? "h-9 rounded-full bg-[#E7F3F4] text-xs font-semibold text-[#18757E] ring-1 ring-[#18757E]/30"
-                          : "h-9 rounded-full bg-[#F4F6F8] text-xs font-medium text-[#4D5963]"
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <p className="mt-3 text-sm text-[#8B97A3]">
-                Первые {freePages} {pagesWord(freePages)} бесплатно + встроенный редактор
+              <p className="mt-3 text-base font-semibold text-[#1B242C]">
+                {busy ? "Перевожу страницы…" : "Перетащите PDF сюда"}
               </p>
-              {error ? <p className="mt-2 text-sm text-[#B42318]">{error}</p> : null}
+              <p className="mt-1 text-sm text-[#8B97A3]">
+                {busy ? "Это может занять минуту" : "или нажмите кнопку ниже"}
+              </p>
             </div>
+
+            <input
+              ref={inputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only"
+              onChange={onPickFile}
+            />
+
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => inputRef.current?.click()}
+              className="mx-auto mt-4 flex h-12 w-full rounded-xl bg-[#18757E] px-8 text-base font-semibold text-white shadow-[0_10px_24px_rgba(24,117,126,0.28)] hover:bg-[#14656d]"
+            >
+              <FileText />
+              Загрузить PDF
+            </Button>
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              {PROFILES.map((item) => {
+                const active = item.id === profile;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setProfile(item.id)}
+                    className={
+                      active
+                        ? "h-9 rounded-full bg-[#E7F3F4] text-xs font-semibold text-[#18757E] ring-1 ring-[#18757E]/30"
+                        : "h-9 rounded-full bg-[#F4F6F8] text-xs font-medium text-[#4D5963]"
+                    }
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="mt-3 text-center text-sm text-[#8B97A3]">
+              Первые {freePages} {pagesWord(freePages)} бесплатно
+            </p>
+            {error ? <p className="mt-2 text-center text-sm text-[#B42318]">{error}</p> : null}
           </div>
         </div>
 
@@ -257,7 +255,7 @@ export function HomeScreen() {
         </div>
       </section>
 
-      <ul className="mx-auto mt-8 grid w-full max-w-[1240px] gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <ul className="mx-auto mt-10 grid w-full max-w-[1180px] gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {FEATURES.map((item) => (
           <li key={item} className="flex items-center justify-center gap-2.5 text-sm text-[#2C3842]">
             <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#18757E] text-white">
