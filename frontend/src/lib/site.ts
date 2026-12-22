@@ -5,7 +5,7 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://pdfine.ru"
 export const SITE_NAME = "pdfine";
 
 export const SUPPORT_EMAIL =
-  process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "support@pdfine.ru";
+  process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "t0548195@gmail.com";
 
 export const SUPPORT_TELEGRAM =
   process.env.NEXT_PUBLIC_SUPPORT_TELEGRAM?.trim() || "";
