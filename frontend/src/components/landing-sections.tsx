@@ -381,6 +381,11 @@ export function LandingSections({
                   Политика конфиденциальности
                 </Link>
               </li>
+              <li>
+                <Link href="/requisites" className="hover:text-[#18757E]">
+                  Реквизиты
+                </Link>
+              </li>
             </ul>
           </div>
           <div>
@@ -405,13 +410,7 @@ export function LandingSections({
                 </li>
               ) : null}
             </ul>
-            {LEGAL_ENTITY ? (
-              <p className="mt-3 text-xs leading-relaxed text-[#8B97A3]">{LEGAL_ENTITY}</p>
-            ) : (
-              <p className="mt-3 text-xs leading-relaxed text-[#8B97A3]">
-                Реквизиты ИП/ООО появятся здесь после подтверждения.
-              </p>
-            )}
+            <p className="mt-3 text-xs leading-relaxed text-[#8B97A3]">{LEGAL_ENTITY}</p>
           </div>
         </div>
         <p className="mt-8 text-center text-xs text-[#8B97A3]">

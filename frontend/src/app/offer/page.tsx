@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { LegalPage } from "@/components/legal-page";
 import { PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
-import { SITE_NAME, SUPPORT_EMAIL } from "@/lib/site";
+import { SELLER_INN, SELLER_NAME, SELLER_STATUS, SITE_NAME, SUPPORT_EMAIL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Публичная оферта",
@@ -44,9 +45,12 @@ export default function OfferPage() {
       </p>
       <h2 className="pt-2 text-lg font-bold text-[#1B242C]">5. Реквизиты</h2>
       <p>
-        Полные реквизиты исполнителя публикуются в подвале сайта и/или направляются по запросу
-        на {SUPPORT_EMAIL}. До их публикации оферта действует в части порядка оказания услуги и
-        оплаты пакетов.
+        Исполнитель: {SELLER_STATUS} {SELLER_NAME}, ИНН {SELLER_INN}. Контакт: {SUPPORT_EMAIL}.
+        Актуальные реквизиты также на странице{" "}
+        <Link href="/requisites" className="text-[#18757E] hover:underline">
+          реквизитов
+        </Link>
+        .
       </p>
     </LegalPage>
   );

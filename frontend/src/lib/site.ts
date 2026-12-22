@@ -10,8 +10,15 @@ export const SUPPORT_EMAIL =
 export const SUPPORT_TELEGRAM =
   process.env.NEXT_PUBLIC_SUPPORT_TELEGRAM?.trim() || "";
 
+/** Seller shown on the public site for payments and YooKassa review. */
+export const SELLER_NAME = "Хасанов И.Р.";
+export const SELLER_STATUS = "Самозанятый";
+export const SELLER_INN = "024804044840";
+
 /** Legal entity line for footer; leave empty until реквизиты are confirmed. */
-export const LEGAL_ENTITY = process.env.NEXT_PUBLIC_LEGAL_ENTITY?.trim() || "";
+export const LEGAL_ENTITY =
+  process.env.NEXT_PUBLIC_LEGAL_ENTITY?.trim() ||
+  `${SELLER_STATUS} ${SELLER_NAME}, ИНН ${SELLER_INN}`;
 
 export const MAX_UPLOAD_MB = 100;
 export const MAX_PAGES_HINT = "без жёсткого лимита по объёму пакета; списываются страницы с баланса";

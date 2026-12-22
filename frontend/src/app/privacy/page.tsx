@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { LegalPage } from "@/components/legal-page";
-import { SITE_NAME, SUPPORT_EMAIL } from "@/lib/site";
+import { SELLER_INN, SELLER_NAME, SELLER_STATUS, SITE_NAME, SUPPORT_EMAIL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Политика конфиденциальности",
@@ -41,8 +41,8 @@ export default function PrivacyPage() {
       </p>
       <h2 className="pt-2 text-lg font-bold text-[#1B242C]">5. Контакты</h2>
       <p>
-        Вопросы по данным: {SUPPORT_EMAIL}. Политика может обновляться; актуальная версия — на
-        этой странице.
+        Оператор: {SELLER_STATUS} {SELLER_NAME}, ИНН {SELLER_INN}. Вопросы по данным:{" "}
+        {SUPPORT_EMAIL}. Политика может обновляться; актуальная версия — на этой странице.
       </p>
     </LegalPage>
   );
