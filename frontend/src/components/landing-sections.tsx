@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { ChevronDown, Download, Lock, Shield } from "lucide-react";
 import Link from "next/link";
 
-import { DocumentSheet } from "@/components/document-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, createPayment } from "@/lib/api";
@@ -149,10 +148,6 @@ export function LandingSections({
         <p className="mx-auto mt-2 max-w-2xl px-1 text-center text-sm text-[#66737D] sm:text-base">
           Скачайте исходник и перевод — проверьте таблицы, числа и выделяемость текста сами.
         </p>
-        <div className="mx-auto mt-6 grid max-w-3xl grid-cols-2 gap-2 sm:gap-3">
-          <DocumentSheet locale="zh" caption="До (CN)" compact />
-          <DocumentSheet locale="ru" caption="После (RU)" compact />
-        </div>
         <div className="mt-5 flex flex-col items-stretch justify-center gap-2 sm:mt-6 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a
             href={DEMO_SOURCE_HREF}
