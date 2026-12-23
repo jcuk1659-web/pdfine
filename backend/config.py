@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     data_dir: str = ""
-    guest_free_pages: int = 3
+    guest_free_pages: int = 25
     telegram_bonus_pages: int = 2
     # When false, translations do not spend pages (for staging / testing).
     page_limits_enabled: bool = True

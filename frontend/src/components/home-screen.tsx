@@ -110,7 +110,7 @@ export function HomeScreen() {
   }, []);
 
   const target = TARGET_LANGUAGES.find((item) => item.code === targetLang) ?? TARGET_LANGUAGES[0];
-  const freePages = config?.guest_free_pages ?? 3;
+  const freePages = config?.guest_free_pages ?? 25;
   async function sendFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setError("Нужен файл PDF.");
