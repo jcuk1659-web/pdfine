@@ -50,6 +50,8 @@ class Payment(Base):
     amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     pages_added: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    pack_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    provider_payment_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
 
     user: Mapped[User] = relationship(back_populates="payments")

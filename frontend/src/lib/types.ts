@@ -37,6 +37,7 @@ export type PublicConfig = {
   telegram_bot_username: string;
   telegram_bonus_pages: number;
   guest_free_pages: number;
+  payments_enabled?: boolean;
 };
 
 export type DocumentPayload = {

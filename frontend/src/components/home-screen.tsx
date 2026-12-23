@@ -15,7 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ApiError, loadConfig, loadUser, rememberToken, uploadPdf } from "@/lib/api";
+import { ApiError, loadConfig, loadUser, rememberToken, syncPayments, uploadPdf } from "@/lib/api";
 import {
   PROFILES,
   SOURCE_LANGUAGES,
@@ -89,6 +89,16 @@ export function HomeScreen() {
         rememberToken(me.session_token);
         setUser(me);
         setConfig(cfg);
+        if (new URLSearchParams(window.location.search).get("payment") === "return") {
+          void syncPayments()
+            .then((synced) => {
+              if (cancelled) return;
+              setUser((current) => (current ? { ...current, pages_balance: synced.pages_balance } : current));
+              setPricingOpen(true);
+              window.history.replaceState({}, "", "/");
+            })
+            .catch(() => undefined);
+        }
       })
       .catch(() => {
         if (!cancelled) setError("Сервер перевода сейчас недоступен.");

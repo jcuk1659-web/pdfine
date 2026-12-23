@@ -32,6 +32,22 @@ async def init_db(settings: Settings | None = None) -> None:
             chunk = statement.strip()
             if chunk:
                 await connection.execute(text(chunk))
+        await _ensure_payment_columns(connection)
+
+
+async def _ensure_payment_columns(connection) -> None:
+    rows = await connection.execute(text("PRAGMA table_info(payments)"))
+    columns = {row[1] for row in rows}
+    if "pack_id" not in columns:
+        await connection.execute(text("ALTER TABLE payments ADD COLUMN pack_id TEXT NOT NULL DEFAULT ''"))
+    if "provider_payment_id" not in columns:
+        await connection.execute(text("ALTER TABLE payments ADD COLUMN provider_payment_id TEXT"))
+    await connection.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_provider_payment_id "
+            "ON payments (provider_payment_id)"
+        )
+    )
 
 
 def session_factory() -> async_sessionmaker[AsyncSession]:

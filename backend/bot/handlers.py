@@ -103,8 +103,8 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
             title, price, extra = offer
             await message.answer(
                 f"Пакет: {title} за {price}.{extra}\n"
-                "Страницы не сгорают. Оплата в боте ещё подключается — "
-                "после неё страницы появятся на балансе.\n"
+                "Страницы не сгорают. Оплатите пакет на сайте pdfine.ru — "
+                "после оплаты страницы появятся на балансе.\n"
                 f"Сейчас доступно {user.pages_balance} стр."
             )
             return

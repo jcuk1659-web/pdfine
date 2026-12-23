@@ -80,6 +80,17 @@ export function loadConfig(): Promise<PublicConfig> {
   return apiJson<PublicConfig>("/api/public/config");
 }
 
+export function createPayment(packId: string): Promise<{ confirmation_url: string }> {
+  return apiJson<{ confirmation_url: string }>("/api/payments/create", {
+    method: "POST",
+    body: JSON.stringify({ pack_id: packId }),
+  });
+}
+
+export function syncPayments(): Promise<{ pages_balance: number }> {
+  return apiJson<{ pages_balance: number }>("/api/payments/sync", { method: "POST" });
+}
+
 export function uploadPdf(
   file: File,
   profile: string,

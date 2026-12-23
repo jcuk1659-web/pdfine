@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { loadUser, rememberToken, sessionToken } from "@/lib/api";
+import { ApiError, createPayment, loadUser, rememberToken, sessionToken } from "@/lib/api";
 import { pagesWord } from "@/lib/languages";
 import { PAGE_PACKAGES } from "@/lib/pricing";
 import type { UserMe } from "@/lib/types";
@@ -36,7 +36,21 @@ export function PricingDialog({
   onUser,
 }: PricingDialogProps) {
   const [notice, setNotice] = useState("");
+  const [payingId, setPayingId] = useState("");
   const botUrl = botUsername ? `https://t.me/${botUsername}` : "";
+
+  async function buy(packId: string) {
+    setNotice("");
+    setPayingId(packId);
+    try {
+      const created = await createPayment(packId);
+      window.location.href = created.confirmation_url;
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "Не удалось открыть оплату.";
+      setNotice(message);
+      setPayingId("");
+    }
+  }
 
   useEffect(() => {
     if (!open || telegramLinked || !botUsername) return;
@@ -124,20 +138,14 @@ export function PricingDialog({
               </p>
               <p className="mt-1 text-2xl font-extrabold tracking-tight text-[#1B242C]">{item.price}</p>
               <p className="mt-2 min-h-10 text-sm text-[#3C4953]">{item.note}</p>
-              {botUrl ? (
-                <a
-                  href={`${botUrl}?start=buy_${item.id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-3 inline-flex h-9 w-full items-center justify-center rounded-xl bg-[#18757E] text-sm font-semibold text-white"
-                >
-                  Купить
-                </a>
-              ) : (
-                <Button type="button" disabled className="mt-3 h-9 w-full rounded-xl">
-                  Выбрать
-                </Button>
-              )}
+              <Button
+                type="button"
+                disabled={Boolean(payingId)}
+                onClick={() => void buy(item.id)}
+                className="mt-3 h-9 w-full rounded-xl bg-[#18757E] text-sm font-semibold text-white hover:bg-[#14656d]"
+              >
+                {payingId === item.id ? "Открываю оплату…" : "Купить"}
+              </Button>
             </article>
           ))}
         </div>
@@ -148,7 +156,11 @@ export function PricingDialog({
           </span>
           Страницы не сгорают
         </p>
-        {notice ? <p className="text-center text-sm text-[#18757E]">{notice}</p> : null}
+        {notice ? (
+          <p className={notice.startsWith("Начислили") ? "text-center text-sm text-[#18757E]" : "text-center text-sm text-[#B42318]"}>
+            {notice}
+          </p>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

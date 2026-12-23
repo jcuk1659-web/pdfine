@@ -37,6 +37,19 @@ class PublicConfigOut(BaseModel):
     telegram_bot_username: str = ""
     telegram_bonus_pages: int = 2
     guest_free_pages: int = 3
+    payments_enabled: bool = False
+
+
+class PaymentCreateIn(BaseModel):
+    pack_id: str
+
+
+class PaymentCreateOut(BaseModel):
+    confirmation_url: str
+
+
+class PaymentSyncOut(BaseModel):
+    pages_balance: int
 
 
 class UserMeOut(BaseModel):

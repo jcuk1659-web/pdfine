@@ -22,6 +22,9 @@ from backend.schemas import (
     ErrorOut,
     PageMetricOut,
     PreviewOut,
+    PaymentCreateIn,
+    PaymentCreateOut,
+    PaymentSyncOut,
     PublicConfigOut,
     RebuildIn,
     RebuildOut,
@@ -41,6 +44,7 @@ from backend.services.documents import (
 )
 from backend.services.telegram import bot_username
 from backend.services.pdf_engine import PdfEngineError
+from backend.services.payments import PaymentError, create_checkout, handle_notification, sync_user_payments
 from backend.services.users import BalanceError
 
 @asynccontextmanager
@@ -182,7 +186,56 @@ async def public_config(settings: Settings = Depends(get_settings)) -> PublicCon
         telegram_bot_username=username,
         telegram_bonus_pages=settings.telegram_bonus_pages,
         guest_free_pages=settings.guest_free_pages,
+        payments_enabled=settings.yookassa_enabled,
     )
+
+
+@app.post("/api/payments/create", response_model=PaymentCreateOut)
+async def payment_create(
+    body: PaymentCreateIn,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> PaymentCreateOut:
+    try:
+        url = await create_checkout(session, settings, user, body.pack_id.strip())
+    except PaymentError as exc:
+        raise _http_error(exc) from exc
+    return PaymentCreateOut(confirmation_url=url)
+
+
+@app.post("/api/payments/sync", response_model=PaymentSyncOut)
+async def payment_sync(
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> PaymentSyncOut:
+    try:
+        await sync_user_payments(session, settings, user)
+    except PaymentError as exc:
+        raise _http_error(exc) from exc
+    return PaymentSyncOut(pages_balance=_pages_balance_for_client(user, settings))
+
+
+@app.post("/api/payments/yookassa")
+async def payment_webhook(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    if not settings.yookassa_enabled:
+        raise HTTPException(status_code=503, detail="Оплата не настроена.")
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Некорректное уведомление.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Некорректное уведомление.")
+    try:
+        await handle_notification(session, settings, body)
+    except PaymentError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"status": "ok"}
 
 
 @app.get("/api/user/me", response_model=UserMeOut)

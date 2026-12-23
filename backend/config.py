@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # When false, translations do not spend pages (for staging / testing).
     page_limits_enabled: bool = True
     cookie_name: str = "pdf_session"
+    yookassa_shop_id: str = ""
+    yookassa_secret_key: str = ""
+    # Test shop payments have test=true. Keep true until the live shop is connected.
+    yookassa_accept_test: bool = True
 
     @property
     def project_root(self) -> Path:
@@ -64,6 +68,10 @@ class Settings(BaseSettings):
     @property
     def api_key(self) -> str:
         return (self.openai_api_key or self.deepseek_api_key).strip()
+
+    @property
+    def yookassa_enabled(self) -> bool:
+        return bool(self.yookassa_shop_id.strip() and self.yookassa_secret_key.strip())
 
 
 @lru_cache(maxsize=1)
