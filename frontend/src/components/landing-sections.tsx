@@ -17,25 +17,6 @@ import {
   SUPPORT_EMAIL,
 } from "@/lib/site";
 
-const EXAMPLES = [
-  {
-    title: "Инструкция / мануал",
-    text: "Таблицы параметров, подписи к схемам, единицы измерения на месте.",
-  },
-  {
-    title: "Чертёж и спецификация",
-    text: "Векторная графика и номера позиций не затираются белым слоем.",
-  },
-  {
-    title: "Каталог",
-    text: "Ячейки и колонки сохраняют сетку; цены и артикулы не «плывут».",
-  },
-  {
-    title: "Договор / B2B",
-    text: "Юридический профиль бережнее к формулировкам и нумерации пунктов.",
-  },
-] as const;
-
 const STEPS = [
   {
     title: "Загрузка PDF",
@@ -165,17 +146,6 @@ export function LandingSections({
             <Download className="size-4" />
             Переведённый PDF
           </a>
-        </div>
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
-          {EXAMPLES.map((item) => (
-            <article
-              key={item.title}
-              className="rounded-2xl bg-white p-5 shadow-[0_10px_28px_rgba(27,36,44,0.05)] ring-1 ring-black/[0.04]"
-            >
-              <h3 className="font-bold text-[#1B242C]">{item.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{item.text}</p>
-            </article>
-          ))}
         </div>
       </section>
 
