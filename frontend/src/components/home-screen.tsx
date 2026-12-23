@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, ChevronDown, CloudUpload, FileText, Loader2 } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, CloudUpload, FileText, Loader2, Menu, X } from "lucide-react";
 
 import { DocumentSheet } from "@/components/document-sheet";
 import { Flag } from "@/components/flag";
@@ -77,6 +77,7 @@ export function HomeScreen() {
   const [user, setUser] = useState<UserMe | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [pricingOpen, setPricingOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
@@ -110,8 +111,6 @@ export function HomeScreen() {
 
   const target = TARGET_LANGUAGES.find((item) => item.code === targetLang) ?? TARGET_LANGUAGES[0];
   const freePages = config?.guest_free_pages ?? 3;
-  const hasBalance = typeof user?.pages_balance === "number";
-
   async function sendFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setError("Нужен файл PDF.");
@@ -149,6 +148,9 @@ export function HomeScreen() {
   return (
     <main className="relative min-h-screen overflow-x-hidden bg-[#F8F9FA] px-3 py-5 sm:px-6 sm:py-8">
       <div className="mx-auto flex w-full max-w-[1180px] items-center justify-between gap-3">
+        <a href="#upload" className="text-lg font-extrabold tracking-tight text-[#1B242C]">
+          pdfine
+        </a>
         <nav className="hidden items-center gap-4 text-sm font-medium text-[#5E6A75] sm:flex">
           <a href="#examples" className="hover:text-[#18757E]">
             Примеры
@@ -163,19 +165,47 @@ export function HomeScreen() {
             Контакты
           </a>
         </nav>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 sm:ml-0">
           <button
             type="button"
             onClick={() => setPricingOpen(true)}
             className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-3 text-sm font-medium text-[#1B242C] shadow-[0_6px_18px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04] sm:px-3.5"
           >
             <span className="size-2 rounded-full bg-[#18757E]" />
-            {hasBalance && user && user.pages_balance > 0
-              ? `${user.pages_balance} ${pagesWord(user.pages_balance)}`
-              : `от ${PAGE_RATE_RUB} ₽/стр`}
+            {user
+              ? `Баланс: ${user.pages_balance} ${pagesWord(user.pages_balance)}`
+              : "Баланс"}
+          </button>
+          <button
+            type="button"
+            className="inline-flex size-9 items-center justify-center rounded-full bg-white text-[#1B242C] ring-1 ring-black/[0.06] sm:hidden"
+            aria-expanded={menuOpen}
+            aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
           </button>
         </div>
       </div>
+      {menuOpen ? (
+        <nav className="mx-auto mt-3 flex w-full max-w-[1180px] flex-col gap-1 rounded-2xl bg-white p-2 text-sm font-medium text-[#1B242C] shadow-[0_10px_28px_rgba(27,36,44,0.06)] ring-1 ring-black/[0.04] sm:hidden">
+          {[
+            ["#examples", "Примеры"],
+            ["#pricing", "Цены"],
+            ["#faq", "FAQ"],
+            ["#contacts", "Контакты"],
+          ].map(([href, label]) => (
+            <a
+              key={href}
+              href={href}
+              className="rounded-xl px-3 py-2 hover:bg-[#F4F7F8]"
+              onClick={() => setMenuOpen(false)}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+      ) : null}
 
       <header className="mx-auto mt-3 flex w-full max-w-[720px] flex-col items-center text-center sm:mt-4">
         <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:gap-2.5">

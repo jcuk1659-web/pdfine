@@ -4,8 +4,10 @@ import { useMemo, useState } from "react";
 import { Check, Download, Lock, Shield } from "lucide-react";
 import Link from "next/link";
 
+import { DocumentSheet } from "@/components/document-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ApiError, createPayment } from "@/lib/api";
 import { estimatePrice, PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
 import { pagesWord } from "@/lib/languages";
 import {
@@ -128,6 +130,8 @@ export function LandingSections({
   onScrollUpload,
 }: LandingSectionsProps) {
   const [pagesInput, setPagesInput] = useState("30");
+  const [payingId, setPayingId] = useState("");
+  const [payError, setPayError] = useState("");
   const estimate = useMemo(() => {
     const parsed = Number.parseInt(pagesInput, 10);
     return estimatePrice(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
@@ -142,6 +146,10 @@ export function LandingSections({
         <p className="mx-auto mt-2 max-w-2xl px-1 text-center text-sm text-[#66737D] sm:text-base">
           Скачайте исходник и перевод — проверьте таблицы, числа и выделяемость текста сами.
         </p>
+        <div className="mx-auto mt-6 grid max-w-3xl grid-cols-2 gap-2 sm:gap-3">
+          <DocumentSheet locale="zh" caption="До (CN)" compact />
+          <DocumentSheet locale="ru" caption="После (RU)" compact />
+        </div>
         <div className="mt-5 flex flex-col items-stretch justify-center gap-2 sm:mt-6 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a
             href={DEMO_SOURCE_HREF}
@@ -226,10 +234,33 @@ export function LandingSections({
                 {item.pages} {pagesWord(item.pages)}
               </p>
               <p className="mt-1 text-2xl font-extrabold text-[#1B242C]">{item.price}</p>
+              <p className="mt-1 text-sm text-[#18757E]">
+                {(item.priceRub / item.pages).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ₽/стр
+              </p>
               <p className="mt-2 text-sm text-[#3C4953]">{item.note}</p>
+              <Button
+                type="button"
+                disabled={Boolean(payingId)}
+                onClick={() => {
+                  setPayError("");
+                  setPayingId(item.id);
+                  void createPayment(item.id)
+                    .then((created) => {
+                      window.location.href = created.confirmation_url;
+                    })
+                    .catch((err: unknown) => {
+                      setPayError(err instanceof ApiError ? err.message : "Не удалось открыть оплату.");
+                      setPayingId("");
+                    });
+                }}
+                className="mt-4 h-10 w-full rounded-xl bg-[#18757E] text-sm font-semibold text-white hover:bg-[#14656d]"
+              >
+                {payingId === item.id ? "Открываю оплату…" : "Купить"}
+              </Button>
             </article>
           ))}
         </div>
+        {payError ? <p className="mt-3 text-center text-sm text-[#B42318]">{payError}</p> : null}
 
         <div className="mx-auto mt-8 max-w-lg rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]">
           <h3 className="font-bold text-[#1B242C]">Калькулятор</h3>
@@ -274,7 +305,7 @@ export function LandingSections({
             onClick={onOpenPricing}
             className="mt-4 h-11 w-full rounded-xl bg-[#18757E] font-semibold text-white hover:bg-[#14656d]"
           >
-            Открыть тарифы и оплату
+            Перейти к оплате
           </Button>
         </div>
       </section>
@@ -284,7 +315,7 @@ export function LandingSections({
           Безопасность документов
         </h2>
         <p className="mx-auto mt-2 max-w-2xl text-center text-sm text-[#66737D] sm:text-base">
-          Без обещаний, которые нельзя технически гарантировать.
+          Коротко о том, где обрабатывается файл и что происходит после перевода.
         </p>
         <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 sm:gap-4">
           {SECURITY.map((item) => (
