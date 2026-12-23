@@ -20,9 +20,9 @@ YOOKASSA_API = "https://api.yookassa.ru/v3"
 
 # Server-side prices. The browser cannot choose the amount.
 PACKS: dict[str, dict[str, int | str]] = {
-    "30": {"pages": 30, "price_rub": 10, "title": "30 страниц"},
-    "150": {"pages": 150, "price_rub": 20, "title": "150 страниц", "pro_days": 30},
-    "600": {"pages": 600, "price_rub": 30, "title": "600 страниц"},
+    "30": {"pages": 30, "price_rub": 149, "title": "30 страниц"},
+    "150": {"pages": 150, "price_rub": 490, "title": "150 страниц", "pro_days": 30},
+    "600": {"pages": 600, "price_rub": 1490, "title": "600 страниц"},
 }
 
 

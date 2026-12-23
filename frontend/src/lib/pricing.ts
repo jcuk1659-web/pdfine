@@ -10,26 +10,22 @@ export type PagePackage = {
   featured?: boolean;
 };
 
-/** Temporary test prices. Restore 290 / 790 / 2490 after payment checks. */
 export const PAGE_PACKAGES: PagePackage[] = [
-  { id: "30", pages: 30, priceRub: 10, price: "10 ₽", note: "Для разовой инструкции" },
+  { id: "30", pages: 30, priceRub: 149, price: "149 ₽", note: "Для разовой инструкции" },
   {
     id: "150",
     pages: 150,
-    priceRub: 20,
-    price: "20 ₽",
+    priceRub: 490,
+    price: "490 ₽",
     note: "+ 30 дней Pro-редактора",
     badge: "Хит продаж",
     featured: true,
   },
-  { id: "600", pages: 600, priceRub: 30, price: "30 ₽", note: "Для каталогов и серий" },
+  { id: "600", pages: 600, priceRub: 1490, price: "1 490 ₽", note: "Для каталогов и серий" },
 ];
 
 /** Rough per-page rate from the entry pack (shown on the landing). */
-export const PAGE_RATE_RUB = Math.max(
-  1,
-  Math.round(PAGE_PACKAGES[0].priceRub / PAGE_PACKAGES[0].pages),
-);
+export const PAGE_RATE_RUB = Math.round(PAGE_PACKAGES[0].priceRub / PAGE_PACKAGES[0].pages);
 
 export type PriceEstimate = {
   pages: number;
