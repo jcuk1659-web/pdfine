@@ -241,8 +241,22 @@ export function HomeScreen() {
         </p>
       </header>
 
+      <ul className="mx-auto mt-4 grid w-full max-w-[1180px] grid-cols-2 gap-2 sm:mt-5 sm:gap-3 xl:grid-cols-4">
+        {FEATURES.map((item) => (
+          <li
+            key={item}
+            className="flex items-start gap-2 rounded-xl bg-white/70 px-2.5 py-2 text-left text-[12px] leading-snug text-[#2C3842] ring-1 ring-black/[0.03] sm:items-center sm:justify-center sm:bg-transparent sm:px-0 sm:py-0 sm:text-center sm:text-sm sm:ring-0"
+          >
+            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-[#18757E] text-white sm:mt-0 sm:size-5">
+              <Check className="size-2.5 sm:size-3" strokeWidth={3} />
+            </span>
+            {item}
+          </li>
+        ))}
+      </ul>
+
       {/* Mobile: upload then before/after side-by-side. Desktop: 3-col with sheets flanking upload. */}
-      <section className="mx-auto mt-6 flex w-full max-w-[1180px] flex-col gap-4 sm:mt-8 sm:gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)_minmax(0,1fr)] lg:items-center lg:gap-6 xl:gap-8">
+      <section className="mx-auto mt-5 flex w-full max-w-[1180px] flex-col gap-4 sm:mt-6 sm:gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)_minmax(0,1fr)] lg:items-center lg:gap-6 xl:gap-8">
         <div className="mx-auto w-full max-w-[400px] lg:order-2" ref={uploadRef} id="upload">
           <div className="w-full rounded-[24px] bg-white p-3.5 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:rounded-[28px] sm:p-5">
             <div
@@ -338,20 +352,6 @@ export function HomeScreen() {
           </div>
         </div>
       </section>
-
-      <ul className="mx-auto mt-8 grid w-full max-w-[1180px] grid-cols-2 gap-2 sm:mt-10 sm:gap-3 xl:grid-cols-4">
-        {FEATURES.map((item) => (
-          <li
-            key={item}
-            className="flex items-start gap-2 rounded-xl bg-white/70 px-2.5 py-2 text-left text-[12px] leading-snug text-[#2C3842] ring-1 ring-black/[0.03] sm:items-center sm:justify-center sm:bg-transparent sm:px-0 sm:py-0 sm:text-center sm:text-sm sm:ring-0"
-          >
-            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-[#18757E] text-white sm:mt-0 sm:size-5">
-              <Check className="size-2.5 sm:size-3" strokeWidth={3} />
-            </span>
-            {item}
-          </li>
-        ))}
-      </ul>
 
       <LandingSections
         freePages={freePages}
