@@ -231,7 +231,8 @@ export function HomeScreen() {
         </h1>
         <p className="mt-2.5 max-w-[32rem] text-[14px] leading-relaxed text-[#66737D] sm:mt-3 sm:text-base">
           <span className="sm:hidden">
-            {target.result} PDF с таблицами и схемами. {freePages} {pagesWord(freePages)} бесплатно.
+            {target.result[0].toUpperCase() + target.result.slice(1)} PDF с таблицами и схемами. {freePages}{" "}
+            {pagesWord(freePages)} бесплатно.
           </span>
           <span className="hidden sm:inline">
             Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.

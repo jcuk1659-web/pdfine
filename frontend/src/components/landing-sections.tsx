@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Download, Lock, Shield } from "lucide-react";
+import { ChevronDown, Download, Lock, Shield } from "lucide-react";
 import Link from "next/link";
 
 import { DocumentSheet } from "@/components/document-sheet";
@@ -59,7 +59,7 @@ const STEPS = [
 const SECURITY = [
   {
     title: "Где обрабатывается текст",
-    text: "Фрагменты документа уходят в OpenAI-совместимый API перевода (например DeepSeek). Это не локальный офлайн-перевод.",
+    text: "Фрагменты документа уходят в OpenAI-совместимый API перевода (например, DeepSeek). Это не локальный офлайн-перевод.",
   },
   {
     title: "Хранение файлов",
@@ -67,7 +67,7 @@ const SECURITY = [
   },
   {
     title: "Удаление",
-    text: "Временные staging-файлы снимаются после обработки. Готовые результаты можно скачать; долгосрочный архив документов мы не продаём как продукт.",
+    text: "Временные файлы удаляются после обработки. Готовые результаты можно скачать. Долгосрочный архив документов мы не ведём.",
   },
   {
     title: "OCR и сканы",
@@ -75,48 +75,50 @@ const SECURITY = [
   },
 ] as const;
 
-const FAQ = [
-  {
-    q: "Сколько стоит перевод одной страницы?",
-    a: `Ориентир от ~${PAGE_RATE_RUB} ₽/стр. по пакету ${PAGE_PACKAGES[0].pages} стр. за ${PAGE_PACKAGES[0].price}. Выгоднее брать пакеты 150 и 600 страниц.`,
-  },
-  {
-    q: "Что входит в бесплатную пробу?",
-    a: "Несколько первых страниц нового гостевого аккаунта переводятся без оплаты, чтобы проверить качество на вашем файле.",
-  },
-  {
-    q: "Сохраняются ли таблицы и чертежи?",
-    a: "Да: перевод идёт по текстовым блокам в исходных координатах. Картинки и линии таблиц не заменяются одним текстовым слоем.",
-  },
-  {
-    q: "Работают ли сканы?",
-    a: "Да, через OCR. Если текстового слоя нет, движок распознаёт страницу; на очень «грязных» сканах качество ниже.",
-  },
-  {
-    q: "Какой максимальный размер файла?",
-    a: `До ${MAX_UPLOAD_MB} МБ на загрузку. Объём перевода ограничен балансом страниц.`,
-  },
-  {
-    q: "Куда уходят мои документы?",
-    a: "Файл обрабатывается на сервере pdfine; текст фрагментов передаётся в API модели для перевода. Не загружайте то, что нельзя отдавать стороннему AI.",
-  },
-  {
-    q: "Есть ли встроенный редактор?",
-    a: "Да. После перевода можно править блоки и скачать обновлённый PDF.",
-  },
-  {
-    q: "Как купить страницы?",
-    a: "На сайте: откройте тарифы, выберите пакет и оплатите картой. После оплаты страницы появятся на балансе.",
-  },
-  {
-    q: "Что если перевод неудачный?",
-    a: "Сначала используйте бесплатную пробу. Если после оплаты результат неприемлем — напишите в поддержку с примером страницы; разберём кейс вручную.",
-  },
-  {
-    q: "Есть ли договор и закрывающие для юрлиц?",
-    a: "Базовый сервис рассчитан на быстрые пакеты. Для счета и закрывающих документов свяжитесь с поддержкой — уточним формат под ваш объём.",
-  },
-] as const;
+function faqItems(freePages: number): { q: string; a: string }[] {
+  return [
+    {
+      q: "Сколько стоит перевод одной страницы?",
+      a: `Ориентир — от ${PAGE_RATE_RUB} ₽ за страницу: пакет на ${PAGE_PACKAGES[0].pages} страниц стоит ${PAGE_PACKAGES[0].price}. Выгоднее брать пакеты на 150 и 600 страниц.`,
+    },
+    {
+      q: "Что входит в бесплатную пробу?",
+      a: `Первые ${freePages} ${pagesWord(freePages)} нового гостевого аккаунта переводятся бесплатно, чтобы вы проверили качество на своём файле.`,
+    },
+    {
+      q: "Сохраняются ли таблицы и чертежи?",
+      a: "Да. Перевод идёт по текстовым блокам в исходных координатах. Картинки и линии таблиц остаются на странице.",
+    },
+    {
+      q: "Работают ли сканы?",
+      a: "Да, через OCR. Если текстового слоя нет, страница распознаётся. На очень грязных сканах качество ниже.",
+    },
+    {
+      q: "Какой максимальный размер файла?",
+      a: `До ${MAX_UPLOAD_MB} МБ. Объём перевода ограничен балансом страниц.`,
+    },
+    {
+      q: "Куда уходят мои документы?",
+      a: "Файл обрабатывается на сервере pdfine, а текст фрагментов передаётся в API модели для перевода. Не загружайте документы, которые нельзя отдавать стороннему ИИ.",
+    },
+    {
+      q: "Есть ли встроенный редактор?",
+      a: "Да. После перевода можно править блоки и скачать обновлённый PDF.",
+    },
+    {
+      q: "Как купить страницы?",
+      a: "На сайте: откройте тарифы, выберите пакет и оплатите картой. После оплаты страницы появятся на балансе.",
+    },
+    {
+      q: "Что если перевод неудачный?",
+      a: "Сначала проверьте перевод на бесплатной пробе. Если после оплаты результат неприемлем, напишите в поддержку и приложите пример страницы. Разберём случай вручную.",
+    },
+    {
+      q: "Есть ли договор и закрывающие документы для юрлиц?",
+      a: "Обычно достаточно оплаты пакета на сайте. Для счёта и закрывающих документов напишите в поддержку — уточним формат под ваш объём.",
+    },
+  ];
+}
 
 type LandingSectionsProps = {
   freePages: number;
@@ -136,6 +138,7 @@ export function LandingSections({
     const parsed = Number.parseInt(pagesInput, 10);
     return estimatePrice(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
   }, [pagesInput]);
+  const faq = useMemo(() => faqItems(freePages), [freePages]);
 
   return (
     <div className="mx-auto w-full max-w-[1180px] space-y-12 pb-8 pt-8 sm:space-y-20 sm:pb-10 sm:pt-12">
@@ -341,18 +344,21 @@ export function LandingSections({
           Частые вопросы
         </h2>
         <div className="mx-auto mt-6 max-w-3xl space-y-2.5 sm:mt-8 sm:space-y-3">
-          {FAQ.map((item) => (
+          {faq.map((item) => (
             <details
               key={item.q}
-              className="group rounded-2xl bg-white p-4 ring-1 ring-black/[0.04] open:shadow-[0_10px_28px_rgba(27,36,44,0.05)]"
+              className="group rounded-2xl bg-white px-4 py-3.5 ring-1 ring-black/[0.04] open:shadow-[0_10px_28px_rgba(27,36,44,0.05)] sm:px-5"
             >
-              <summary className="cursor-pointer list-none font-semibold text-[#1B242C] [&::-webkit-details-marker]:hidden">
-                <span className="flex items-start justify-between gap-3">
-                  {item.q}
-                  <Check className="mt-0.5 size-4 shrink-0 text-[#18757E] opacity-0 group-open:opacity-100" />
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold text-[#1B242C] [&::-webkit-details-marker]:hidden">
+                <span>{item.q}</span>
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#F4F7F8] text-[#18757E] transition group-open:bg-[#E7F3F4]">
+                  <ChevronDown
+                    aria-hidden
+                    className="size-4 transition-transform duration-200 group-open:rotate-180"
+                  />
                 </span>
               </summary>
-              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{item.a}</p>
+              <p className="mt-2 pr-10 text-sm leading-relaxed text-[#5E6A75]">{item.a}</p>
             </details>
           ))}
         </div>
