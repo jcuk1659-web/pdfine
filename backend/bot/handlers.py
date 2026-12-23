@@ -89,7 +89,7 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
             code = payload.removeprefix("buy_")
             catalog = {
                 "30": ("30 страниц", "149 ₽", ""),
-                "150": ("150 страниц", "490 ₽", " В пакет входят 30 дней Pro-редактора."),
+                "150": ("150 страниц", "490 ₽", ""),
                 "600": ("600 страниц", "1 490 ₽", ""),
             }
             offer = catalog.get(code)

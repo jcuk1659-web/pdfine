@@ -17,7 +17,7 @@ export const PAGE_PACKAGES: PagePackage[] = [
     pages: 150,
     priceRub: 490,
     price: "490 ₽",
-    note: "+ 30 дней Pro-редактора",
+    note: "Для регулярной работы",
     badge: "Хит продаж",
     featured: true,
   },

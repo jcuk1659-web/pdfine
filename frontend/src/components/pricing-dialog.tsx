@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,33 +11,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ApiError, createPayment, loadUser, rememberToken, sessionToken } from "@/lib/api";
+import { ApiError, createPayment } from "@/lib/api";
 import { pagesWord } from "@/lib/languages";
 import { PAGE_PACKAGES } from "@/lib/pricing";
-import type { UserMe } from "@/lib/types";
 
 type PricingDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   balance: number | null;
-  telegramLinked: boolean;
-  bonusPages: number;
-  botUsername: string;
-  onUser?: (user: UserMe) => void;
 };
 
-export function PricingDialog({
-  open,
-  onOpenChange,
-  balance,
-  telegramLinked,
-  bonusPages,
-  botUsername,
-  onUser,
-}: PricingDialogProps) {
+export function PricingDialog({ open, onOpenChange, balance }: PricingDialogProps) {
   const [notice, setNotice] = useState("");
   const [payingId, setPayingId] = useState("");
-  const botUrl = botUsername ? `https://t.me/${botUsername}` : "";
 
   async function buy(packId: string) {
     setNotice("");
@@ -51,25 +37,6 @@ export function PricingDialog({
       setPayingId("");
     }
   }
-
-  useEffect(() => {
-    if (!open || telegramLinked || !botUsername) return;
-    const token = sessionToken();
-    if (!token) return;
-    const timer = window.setInterval(() => {
-      void loadUser()
-        .then((me) => {
-          rememberToken(me.session_token);
-          onUser?.(me);
-          if (me.telegram_linked) {
-            window.clearInterval(timer);
-            setNotice(`Начислили бонус. На балансе ${me.pages_balance} ${pagesWord(me.pages_balance)}.`);
-          }
-        })
-        .catch(() => undefined);
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [open, telegramLinked, botUsername, onUser]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -89,33 +56,6 @@ export function PricingDialog({
               {balance === null ? "страниц" : pagesWord(balance)}
             </span>
           </p>
-        </div>
-
-        <div className="flex flex-col gap-3 rounded-2xl border border-[#D5E6E8] bg-[#F3FAFA] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-semibold text-[#1B242C]">
-              Бонус +{bonusPages} {pagesWord(bonusPages)} за вход через Telegram
-            </p>
-            <p className="mt-1 text-sm text-[#5E6A75]">
-              {telegramLinked
-                ? "Этот аккаунт уже связан с Telegram."
-                : "Откройте бота и нажмите Start — две страницы придут на этот баланс."}
-            </p>
-          </div>
-          {botUrl ? (
-            <a
-              href={botUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white"
-            >
-              +{bonusPages} {pagesWord(bonusPages)} за вход
-            </a>
-          ) : (
-            <Button type="button" disabled className="h-10 rounded-xl">
-              Бот не настроен
-            </Button>
-          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
@@ -156,11 +96,7 @@ export function PricingDialog({
           </span>
           Страницы не сгорают
         </p>
-        {notice ? (
-          <p className={notice.startsWith("Начислили") ? "text-center text-sm text-[#18757E]" : "text-center text-sm text-[#B42318]"}>
-            {notice}
-          </p>
-        ) : null}
+        {notice ? <p className="text-center text-sm text-[#B42318]">{notice}</p> : null}
       </DialogContent>
     </Dialog>
   );

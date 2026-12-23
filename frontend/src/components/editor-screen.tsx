@@ -701,10 +701,6 @@ export function EditorScreen({ documentId }: { documentId: string }) {
         open={pricingOpen}
         onOpenChange={setPricingOpen}
         balance={user?.pages_balance ?? document?.pages_balance ?? null}
-        telegramLinked={user?.telegram_linked ?? false}
-        bonusPages={config?.telegram_bonus_pages ?? 2}
-        botUsername={config?.telegram_bot_username ?? ""}
-        onUser={setUser}
       />
     </main>
   );

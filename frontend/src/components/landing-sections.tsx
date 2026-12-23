@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Download, Lock, MessageCircle, Shield } from "lucide-react";
+import { Check, Download, Lock, Shield } from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,6 @@ import {
   LEGAL_ENTITY,
   MAX_UPLOAD_MB,
   SUPPORT_EMAIL,
-  SUPPORT_TELEGRAM,
 } from "@/lib/site";
 
 const EXAMPLES = [
@@ -119,14 +118,12 @@ const FAQ = [
 
 type LandingSectionsProps = {
   freePages: number;
-  botUsername: string;
   onOpenPricing: () => void;
   onScrollUpload: () => void;
 };
 
 export function LandingSections({
   freePages,
-  botUsername,
   onOpenPricing,
   onScrollUpload,
 }: LandingSectionsProps) {
@@ -135,11 +132,6 @@ export function LandingSections({
     const parsed = Number.parseInt(pagesInput, 10);
     return estimatePrice(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
   }, [pagesInput]);
-  const telegramHref = SUPPORT_TELEGRAM
-    ? `https://t.me/${SUPPORT_TELEGRAM.replace(/^@/, "")}`
-    : botUsername
-      ? `https://t.me/${botUsername}`
-      : "";
 
   return (
     <div className="mx-auto w-full max-w-[1180px] space-y-12 pb-8 pt-8 sm:space-y-20 sm:pb-10 sm:pt-12">
@@ -396,19 +388,6 @@ export function LandingSections({
                   {SUPPORT_EMAIL}
                 </a>
               </li>
-              {telegramHref ? (
-                <li>
-                  <a
-                    href={telegramHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 hover:text-[#18757E]"
-                  >
-                    <MessageCircle className="size-4" />
-                    Telegram
-                  </a>
-                </li>
-              ) : null}
             </ul>
             <p className="mt-3 text-xs leading-relaxed text-[#8B97A3]">{LEGAL_ENTITY}</p>
           </div>
