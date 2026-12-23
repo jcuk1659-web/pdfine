@@ -183,7 +183,7 @@ export function LandingSections({
           Стоимость
         </h2>
         <p className="mx-auto mt-2 max-w-xl text-center text-sm text-[#66737D] sm:text-base">
-          От ~{PAGE_RATE_RUB} ₽ за страницу. Пакеты не сгорают.
+          От {PAGE_RATE_RUB} ₽ за страницу. Пакеты не сгорают.
         </p>
         <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3">
           {PAGE_PACKAGES.map((item) => (
