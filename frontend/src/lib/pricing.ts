@@ -30,9 +30,20 @@ export const PAGE_RATE_RUB = Math.round(PAGE_PACKAGES[0].priceRub / PAGE_PACKAGE
 export type PriceEstimate = {
   pages: number;
   priceRub: number;
+  packId: string;
+  packCount: number;
   /** Cheapest pack (or pack count) that covers the volume. */
   label: string;
 };
+
+function packWord(count: number): string {
+  const abs = Math.abs(count) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return "пакетов";
+  if (last === 1) return "пакет";
+  if (last >= 2 && last <= 4) return "пакета";
+  return "пакетов";
+}
 
 /** Cheapest published pack that covers `pages`; above 600 — multiples of the large pack. */
 export function estimatePrice(pages: number): PriceEstimate {
@@ -42,7 +53,9 @@ export function estimatePrice(pages: number): PriceEstimate {
     return {
       pages: safe,
       priceRub: covering.priceRub,
-      label: `пакет ${covering.pages} стр.`,
+      packId: covering.id,
+      packCount: 1,
+      label: `пакет на ${covering.pages} страниц`,
     };
   }
   const last = PAGE_PACKAGES[PAGE_PACKAGES.length - 1];
@@ -50,7 +63,12 @@ export function estimatePrice(pages: number): PriceEstimate {
   return {
     pages: safe,
     priceRub: packs * last.priceRub,
-    label: packs === 1 ? `пакет ${last.pages} стр.` : `${packs}× пакет ${last.pages} стр.`,
+    packId: last.id,
+    packCount: packs,
+    label:
+      packs === 1
+        ? `пакет на ${last.pages} страниц`
+        : `${packs} ${packWord(packs)} по ${last.pages} страниц`,
   };
 }
 

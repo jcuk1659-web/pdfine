@@ -42,6 +42,7 @@ class PublicConfigOut(BaseModel):
 
 class PaymentCreateIn(BaseModel):
     pack_id: str
+    pack_count: int = 1
 
 
 class PaymentCreateOut(BaseModel):

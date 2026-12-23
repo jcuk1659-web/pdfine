@@ -337,7 +337,7 @@ export function HomeScreen() {
             </div>
 
             <p className="mt-2.5 text-center text-xs text-[#8B97A3] sm:mt-3 sm:text-sm">
-              Дальше — от ~{PAGE_RATE_RUB} ₽/стр. · редактор
+              Дальше — от {PAGE_RATE_RUB} ₽ за страницу, есть редактор
             </p>
             {error ? <p className="mt-2 text-center text-sm text-[#B42318]">{error}</p> : null}
           </div>
@@ -353,11 +353,7 @@ export function HomeScreen() {
         </div>
       </section>
 
-      <LandingSections
-        freePages={freePages}
-        onOpenPricing={() => setPricingOpen(true)}
-        onScrollUpload={scrollToUpload}
-      />
+      <LandingSections freePages={freePages} onScrollUpload={scrollToUpload} />
 
       <PricingDialog
         open={pricingOpen}

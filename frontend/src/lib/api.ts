@@ -80,10 +80,13 @@ export function loadConfig(): Promise<PublicConfig> {
   return apiJson<PublicConfig>("/api/public/config");
 }
 
-export function createPayment(packId: string): Promise<{ confirmation_url: string }> {
+export function createPayment(
+  packId: string,
+  packCount = 1,
+): Promise<{ confirmation_url: string }> {
   return apiJson<{ confirmation_url: string }>("/api/payments/create", {
     method: "POST",
-    body: JSON.stringify({ pack_id: packId }),
+    body: JSON.stringify({ pack_id: packId, pack_count: packCount }),
   });
 }
 

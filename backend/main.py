@@ -198,7 +198,7 @@ async def payment_create(
     settings: Settings = Depends(get_settings),
 ) -> PaymentCreateOut:
     try:
-        url = await create_checkout(session, settings, user, body.pack_id.strip())
+        url = await create_checkout(session, settings, user, body.pack_id.strip(), body.pack_count)
     except PaymentError as exc:
         raise _http_error(exc) from exc
     return PaymentCreateOut(confirmation_url=url)

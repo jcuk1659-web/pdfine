@@ -37,19 +37,30 @@ def pack_or_error(pack_id: str) -> dict[str, int | str]:
     return pack
 
 
+def pack_count_or_error(pack_count: int) -> int:
+    if pack_count < 1 or pack_count > 9:
+        raise PaymentError("Можно оплатить от 1 до 9 одинаковых пакетов.")
+    return pack_count
+
+
 async def create_checkout(
     session: AsyncSession,
     settings: Settings,
     user: User,
     pack_id: str,
+    pack_count: int = 1,
 ) -> str:
     if not settings.yookassa_enabled:
         raise PaymentError("Оплата пока не подключена.")
     pack = pack_or_error(pack_id)
+    count = pack_count_or_error(pack_count)
+    price_rub = int(pack["price_rub"]) * count
+    pages_added = int(pack["pages"]) * count
+    title = str(pack["title"]) if count == 1 else f"{count} × {pack['title']}"
     payment = Payment(
         user_id=user.id,
-        amount=float(pack["price_rub"]),
-        pages_added=int(pack["pages"]),
+        amount=float(price_rub),
+        pages_added=pages_added,
         status="pending",
         pack_id=pack_id,
         created_at=datetime.utcnow(),
@@ -60,14 +71,15 @@ async def create_checkout(
 
     return_url = settings.web_app_url.rstrip("/") + "/?payment=return"
     payload = {
-        "amount": {"value": f"{int(pack['price_rub']):.2f}", "currency": "RUB"},
+        "amount": {"value": f"{price_rub:.2f}", "currency": "RUB"},
         "capture": True,
         "confirmation": {"type": "redirect", "return_url": return_url},
-        "description": f"pdfine: {pack['title']}",
+        "description": f"pdfine: {title}",
         "metadata": {
             "payment_id": str(payment.id),
             "user_id": str(user.id),
             "pack_id": pack_id,
+            "pack_count": str(count),
         },
     }
     data = await _yookassa_request(settings, "POST", "/payments", payload, uuid.uuid4().hex)
@@ -161,11 +173,20 @@ async def apply_remote_payment(
     amount = remote.get("amount") or {}
     paid_value = str(amount.get("value") or "")
     paid_currency = str(amount.get("currency") or "")
-    if pack is None or paid_currency != "RUB" or paid_value != f"{int(pack['price_rub']):.2f}":
+    unit_pages = int(pack["pages"]) if pack is not None else 0
+    unit_price = int(pack["price_rub"]) if pack is not None else 0
+    count = payment.pages_added // unit_pages if unit_pages else 0
+    expected = f"{unit_price * count:.2f}" if count else ""
+    if (
+        pack is None
+        or paid_currency != "RUB"
+        or count < 1
+        or count > 9
+        or payment.pages_added != unit_pages * count
+        or paid_value != expected
+        or float(payment.amount) != float(unit_price * count)
+    ):
         logger.warning("Сумма платежа %s не совпала с пакетом", provider_id)
-        return
-    if int(pack["pages"]) != payment.pages_added:
-        logger.warning("Пакет платежа %s не совпал с записью", provider_id)
         return
 
     user = await session.get(User, payment.user_id)

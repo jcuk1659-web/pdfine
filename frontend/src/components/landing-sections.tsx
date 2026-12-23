@@ -90,7 +90,7 @@ function faqItems(freePages: number): { q: string; a: string }[] {
       a: "На сайте: откройте тарифы, выберите пакет и оплатите картой. После оплаты страницы появятся на балансе.",
     },
     {
-      q: "Что если перевод неудачный?",
+      q: "Что делать, если перевод неудачный?",
       a: "Сначала проверьте перевод на бесплатной пробе. Если после оплаты результат неприемлем, напишите в поддержку и приложите пример страницы. Разберём случай вручную.",
     },
     {
@@ -102,13 +102,11 @@ function faqItems(freePages: number): { q: string; a: string }[] {
 
 type LandingSectionsProps = {
   freePages: number;
-  onOpenPricing: () => void;
   onScrollUpload: () => void;
 };
 
 export function LandingSections({
   freePages,
-  onOpenPricing,
   onScrollUpload,
 }: LandingSectionsProps) {
   const [pagesInput, setPagesInput] = useState("30");
@@ -161,7 +159,11 @@ export function LandingSections({
             >
               <span className="text-sm font-semibold text-[#18757E]">Шаг {index + 1}</span>
               <h3 className="mt-1 font-bold text-[#1B242C]">{step.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">{step.text}</p>
+              <p className="mt-2 text-sm leading-relaxed text-[#5E6A75]">
+                {index === 1
+                  ? `Первые ${freePages} ${pagesWord(freePages)} переводятся без оплаты — сразу видно качество вёрстки.`
+                  : step.text}
+              </p>
             </li>
           ))}
         </ol>
@@ -270,10 +272,22 @@ export function LandingSections({
           </div>
           <Button
             type="button"
-            onClick={onOpenPricing}
+            disabled={Boolean(payingId)}
+            onClick={() => {
+              setPayError("");
+              setPayingId(estimate.packId);
+              void createPayment(estimate.packId, estimate.packCount)
+                .then((created) => {
+                  window.location.href = created.confirmation_url;
+                })
+                .catch((err: unknown) => {
+                  setPayError(err instanceof ApiError ? err.message : "Не удалось открыть оплату.");
+                  setPayingId("");
+                });
+            }}
             className="mt-4 h-11 w-full rounded-xl bg-[#18757E] font-semibold text-white hover:bg-[#14656d]"
           >
-            Перейти к оплате
+            {payingId === estimate.packId ? "Открываю оплату…" : "Перейти к оплате"}
           </Button>
         </div>
       </section>
@@ -395,7 +409,7 @@ export function LandingSections({
           </div>
         </div>
         <p className="mt-8 text-center text-xs text-[#8B97A3]">
-          © 2026 pdfine. Перевод через сторонний AI API — учитывайте конфиденциальность документов.
+          © 2026 pdfine. Перевод через сторонний сервис ИИ — учитывайте конфиденциальность документов.
         </p>
       </footer>
     </div>
