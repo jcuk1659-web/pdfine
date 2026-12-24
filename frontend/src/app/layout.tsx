@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
 
+import { YandexMetrika } from "@/components/yandex-metrika";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
 import "./globals.css";
@@ -39,7 +40,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ru" className={`${manrope.variable} h-full antialiased`}>
-      <body className="min-h-full bg-[#F8F9FA] text-[#1B242C]">{children}</body>
+      <body className="min-h-full bg-[#F8F9FA] text-[#1B242C]">
+        {children}
+        <YandexMetrika />
+      </body>
     </html>
   );
 }

@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ApiError, loadConfig, loadUser, rememberToken, syncPayments, uploadPdf } from "@/lib/api";
+import { reachGoal } from "@/lib/metrika";
 import {
   PROFILES,
   SOURCE_LANGUAGES,
@@ -91,9 +92,11 @@ export function HomeScreen() {
         setUser(me);
         setConfig(cfg);
         if (new URLSearchParams(window.location.search).get("payment") === "return") {
+          const before = me.pages_balance;
           void syncPayments()
             .then((synced) => {
               if (cancelled) return;
+              if (synced.pages_balance > before) reachGoal("payment_success");
               setUser((current) => (current ? { ...current, pages_balance: synced.pages_balance } : current));
               setPricingOpen(true);
               window.history.replaceState({}, "", "/");

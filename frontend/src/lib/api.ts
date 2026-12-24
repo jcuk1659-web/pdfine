@@ -1,3 +1,4 @@
+import { reachGoal } from "@/lib/metrika";
 import type { DocumentPayload, EditorBlock, PublicConfig, UserMe } from "@/lib/types";
 
 const TOKEN_KEY = "pdf_session_token";
@@ -87,6 +88,9 @@ export function createPayment(
   return apiJson<{ confirmation_url: string }>("/api/payments/create", {
     method: "POST",
     body: JSON.stringify({ pack_id: packId, pack_count: packCount }),
+  }).then((created) => {
+    reachGoal("payment_start");
+    return created;
   });
 }
 
@@ -109,7 +113,10 @@ export function uploadPdf(
   body.append("target_lang", targetLang);
   if (pageFrom?.trim()) body.append("page_from", pageFrom.trim());
   if (pageTo?.trim()) body.append("page_to", pageTo.trim());
-  return apiJson<DocumentPayload>("/api/upload", { method: "POST", body });
+  return apiJson<DocumentPayload>("/api/upload", { method: "POST", body }).then((uploaded) => {
+    reachGoal("pdf_upload");
+    return uploaded;
+  });
 }
 
 export function loadDocument(documentId: string): Promise<DocumentPayload> {
