@@ -21,15 +21,29 @@ import { Button } from "@/components/ui/button";
 import {
   ApiError,
   apiPath,
+  continueTranslation,
   downloadPdf,
   loadConfig,
   loadDocument,
   loadUser,
   rebuildPdf,
   rememberToken,
+  syncPayments,
 } from "@/lib/api";
+import { reachGoal } from "@/lib/metrika";
 import { pagesWord } from "@/lib/languages";
 import type { DocumentPayload, EditorBlock, PageMetric, PublicConfig, UserMe } from "@/lib/types";
+
+async function syncPaidBalance(before: number): Promise<number> {
+  let balance = before;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const synced = await syncPayments();
+    balance = synced.pages_balance;
+    if (balance > before) return balance;
+    await new Promise((resolve) => window.setTimeout(resolve, 1200));
+  }
+  return balance;
+}
 
 function channel(value: number): number {
   const scaled = value <= 1 ? value * 255 : value;
@@ -411,6 +425,7 @@ function previewSrc(url: string, revision: number): string {
 export function EditorScreen({ documentId }: { documentId: string }) {
   const searchParams = useSearchParams();
   const queryToken = searchParams.get("token") || "";
+  const paymentReturn = searchParams.get("payment") === "return";
   const [document, setDocument] = useState<DocumentPayload | null>(null);
   const [blocks, setBlocks] = useState<EditorBlock[]>([]);
   const blocksRef = useRef<EditorBlock[]>([]);
@@ -451,7 +466,63 @@ export function EditorScreen({ documentId }: { documentId: string }) {
         setPage(doc.previews[0]?.page ?? doc.original_previews[0]?.page ?? 1);
         setUser(me);
         setConfig(cfg);
-        setError("");
+        setError(doc.error_message || "");
+        if (paymentReturn) {
+          const before = me.pages_balance;
+          void syncPaidBalance(before)
+            .then(async (balance) => {
+              if (cancelled) return;
+              if (balance > before) reachGoal("payment_success");
+              setUser((current) => (current ? { ...current, pages_balance: balance } : current));
+              window.history.replaceState({}, "", `/editor/${documentId}`);
+              let currentDoc = doc;
+              while (!cancelled && currentDoc.status === "translating") {
+                await new Promise((resolve) => window.setTimeout(resolve, 1500));
+                currentDoc = await loadDocument(documentId);
+                if (cancelled) return;
+                setDocument(currentDoc);
+                blocksRef.current = currentDoc.blocks;
+                originsRef.current = new Map(currentDoc.blocks.map((block) => [block.id, [...block.bbox]]));
+                heightsRef.current = new Map();
+                safeFontRef.current = new Map(currentDoc.blocks.map((block) => [block.id, block.font_size]));
+                capsRef.current = new Map();
+                setFontCaps(new Map());
+                setBlocks(currentDoc.blocks);
+                setRevision((value) => value + 1);
+              }
+              if (currentDoc.translated_pages < currentDoc.total_pages && balance > 0) {
+                setBusy(true);
+                try {
+                  const continued = await continueTranslation(documentId);
+                  if (cancelled) return;
+                  setDocument(continued);
+                  blocksRef.current = continued.blocks;
+                  originsRef.current = new Map(continued.blocks.map((block) => [block.id, [...block.bbox]]));
+                  heightsRef.current = new Map();
+                  safeFontRef.current = new Map(continued.blocks.map((block) => [block.id, block.font_size]));
+                  capsRef.current = new Map();
+                  setFontCaps(new Map());
+                  setBlocks(continued.blocks);
+                  setRevision((value) => value + 1);
+                  setUser((current) =>
+                    current
+                      ? { ...current, pages_balance: continued.pages_balance ?? balance }
+                      : current,
+                  );
+                } catch (err: unknown) {
+                  if (!cancelled) {
+                    setError(err instanceof ApiError ? err.message : "Не удалось продолжить перевод.");
+                    setPricingOpen(true);
+                  }
+                } finally {
+                  if (!cancelled) setBusy(false);
+                }
+              } else {
+                setPricingOpen(true);
+              }
+            })
+            .catch(() => undefined);
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -463,7 +534,38 @@ export function EditorScreen({ documentId }: { documentId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [documentId, queryToken]);
+  }, [documentId, queryToken, paymentReturn]);
+
+  useEffect(() => {
+    if (!document || document.status !== "translating") return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void loadDocument(documentId)
+        .then((doc) => {
+          if (cancelled) return;
+          setDocument(doc);
+          blocksRef.current = doc.blocks;
+          originsRef.current = new Map(doc.blocks.map((block) => [block.id, [...block.bbox]]));
+          heightsRef.current = new Map();
+          safeFontRef.current = new Map(doc.blocks.map((block) => [block.id, block.font_size]));
+          capsRef.current = new Map();
+          setFontCaps(new Map());
+          setBlocks(doc.blocks);
+          setRevision((value) => value + 1);
+          if (doc.error_message) setError(doc.error_message);
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [document?.status, documentId]);
+
+  useEffect(() => {
+    if (!document || document.status === "translating") return;
+    if (document.translated_pages < document.total_pages) reachGoal("paywall_view");
+  }, [document?.status, document?.translated_pages, document?.total_pages]);
 
   const metric = document?.pages.find((item) => item.page === page);
   const original = document?.original_previews.find((item) => item.page === page);
@@ -548,6 +650,35 @@ export function EditorScreen({ documentId }: { documentId: string }) {
     return true;
   }
 
+  async function continuePaidPages() {
+    if (!document) return;
+    setBusy(true);
+    setError("");
+    try {
+      const continued = await continueTranslation(documentId);
+      setDocument(continued);
+      blocksRef.current = continued.blocks;
+      originsRef.current = new Map(continued.blocks.map((block) => [block.id, [...block.bbox]]));
+      heightsRef.current = new Map();
+      safeFontRef.current = new Map(continued.blocks.map((block) => [block.id, block.font_size]));
+      capsRef.current = new Map();
+      setFontCaps(new Map());
+      setBlocks(continued.blocks);
+      setRevision((value) => value + 1);
+      if (typeof continued.pages_balance === "number") {
+        setUser((current) =>
+          current ? { ...current, pages_balance: continued.pages_balance ?? current.pages_balance } : current,
+        );
+      }
+    } catch (err) {
+      const apiError = err instanceof ApiError ? err : null;
+      if (apiError?.status === 402) setPricingOpen(true);
+      setError(apiError?.message || "Не удалось продолжить перевод.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function rebuildAndDownload() {
     if (!document) return;
     setBusy(true);
@@ -618,10 +749,44 @@ export function EditorScreen({ documentId }: { documentId: string }) {
 
       {document ? (
         <>
-          {document.translated_pages < document.total_pages ? (
-            <p className="mx-auto mt-4 max-w-[1240px] text-center text-sm text-[#5E6A75]">
-              Переведены {document.translated_pages} из {document.total_pages} стр. Остальное ограничено балансом.
+          {document.status === "translating" ? (
+            <p className="mx-auto mt-4 max-w-[760px] rounded-[20px] bg-white px-4 py-3 text-center text-sm text-[#18757E] shadow-[0_12px_32px_rgba(24,117,126,0.10)] ring-1 ring-[#18757E]/20">
+              Переводим страницу {Math.min(document.translated_pages + 1, document.charged_pages || document.translated_pages + 1)} из {document.charged_pages || document.translated_pages}. Первая страница уже открыта.
             </p>
+          ) : null}
+
+          {document.status !== "translating" && document.translated_pages < document.total_pages ? (
+            <div className="mx-auto mt-4 flex w-full max-w-[760px] flex-col gap-3 rounded-[20px] bg-white px-4 py-4 shadow-[0_12px_32px_rgba(24,117,126,0.10)] ring-1 ring-[#18757E]/20 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-semibold text-[#1B242C]">
+                  Переведены {document.translated_pages} из {document.total_pages} стр.
+                </p>
+                <p className="mt-1 text-sm text-[#5E6A75]">
+                  {busy
+                    ? "Допереводим оставшиеся страницы этого файла…"
+                    : `Осталось ${document.total_pages - document.translated_pages} ${pagesWord(document.total_pages - document.translated_pages)}. Купите пакет — перевод продолжится с того же файла.`}
+                </p>
+              </div>
+              {(user?.pages_balance ?? document.pages_balance ?? 0) > 0 ? (
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void continuePaidPages()}
+                  className="h-11 shrink-0 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white hover:bg-[#14656d]"
+                >
+                  {busy ? "Переводим…" : "Перевести остальное"}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setPricingOpen(true)}
+                  className="h-11 shrink-0 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white hover:bg-[#14656d]"
+                >
+                  Купить и доперевести
+                </Button>
+              )}
+            </div>
           ) : null}
 
           {pages.length > 1 ? (
@@ -686,12 +851,16 @@ export function EditorScreen({ documentId }: { documentId: string }) {
 
             <Button
               type="button"
-              disabled={busy}
+              disabled={busy || document.status === "translating"}
               onClick={() => void rebuildAndDownload()}
               className="mt-4 h-12 w-full rounded-xl bg-[#18757E] text-base font-semibold text-white hover:bg-[#14656d]"
             >
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              Пересобрать и скачать PDF
+              {busy || document.status === "translating" ? <Loader2 className="animate-spin" /> : null}
+              {document.status === "translating"
+                ? "Допереводим остальные страницы…"
+                : document.translated_pages < document.total_pages
+                  ? "Скачать переведённые страницы"
+                  : "Пересобрать и скачать PDF"}
             </Button>
           </section>
         </>
@@ -701,6 +870,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
         open={pricingOpen}
         onOpenChange={setPricingOpen}
         balance={user?.pages_balance ?? document?.pages_balance ?? null}
+        returnPath={`/editor/${documentId}`}
       />
     </main>
   );

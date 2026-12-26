@@ -33,6 +33,26 @@ async def init_db(settings: Settings | None = None) -> None:
             if chunk:
                 await connection.execute(text(chunk))
         await _ensure_payment_columns(connection)
+        await _ensure_document_columns(connection)
+
+
+async def _ensure_document_columns(connection) -> None:
+    rows = await connection.execute(text("PRAGMA table_info(documents)"))
+    columns = {row[1] for row in rows}
+    if "profile" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN profile TEXT NOT NULL DEFAULT 'general'"))
+    if "source_lang" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN source_lang TEXT NOT NULL DEFAULT 'auto'"))
+    if "target_lang" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN target_lang TEXT NOT NULL DEFAULT 'ru'"))
+    if "status" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN status TEXT NOT NULL DEFAULT 'ready'"))
+    if "charged_pages" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN charged_pages INTEGER NOT NULL DEFAULT 0"))
+    if "job_pages_json" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN job_pages_json TEXT NOT NULL DEFAULT '[]'"))
+    if "error_message" not in columns:
+        await connection.execute(text("ALTER TABLE documents ADD COLUMN error_message TEXT NOT NULL DEFAULT ''"))
 
 
 async def _ensure_payment_columns(connection) -> None:

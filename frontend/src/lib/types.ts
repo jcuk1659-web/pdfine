@@ -54,4 +54,7 @@ export type DocumentPayload = {
   download_url?: string;
   truncated?: boolean;
   profile?: string;
+  status?: string;
+  charged_pages?: number;
+  error_message?: string;
 };

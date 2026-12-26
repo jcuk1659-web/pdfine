@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, createPayment } from "@/lib/api";
+import { reachGoal } from "@/lib/metrika";
 import { estimatePrice, PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
 import { pagesWord } from "@/lib/languages";
 import {
@@ -59,7 +60,7 @@ function faqItems(freePages: number): { q: string; a: string }[] {
   return [
     {
       q: "Сколько стоит перевод одной страницы?",
-      a: `Ориентир — от ${PAGE_RATE_RUB} ₽ за страницу: пакет на ${PAGE_PACKAGES[0].pages} страниц стоит ${PAGE_PACKAGES[0].price}. Выгоднее брать пакеты на 150 и 600 страниц.`,
+      a: `Ориентир — от ${PAGE_RATE_RUB} ₽ за страницу. Для короткого файла есть пакет на 10 страниц за 59 ₽. Выгоднее брать пакеты на 30, 150 и 600 страниц.`,
     },
     {
       q: "Что входит в бесплатную пробу?",
@@ -87,7 +88,7 @@ function faqItems(freePages: number): { q: string; a: string }[] {
     },
     {
       q: "Как купить страницы?",
-      a: "На сайте: откройте тарифы, выберите пакет и оплатите картой. После оплаты страницы появятся на балансе.",
+      a: "На сайте: откройте тарифы, выберите пакет и оплатите картой. После оплаты страницы появятся на балансе, и можно доперевести тот же файл.",
     },
     {
       q: "Что делать, если перевод неудачный?",
@@ -185,14 +186,14 @@ export function LandingSections({
         <p className="mx-auto mt-2 max-w-xl text-center text-sm text-[#66737D] sm:text-base">
           От {PAGE_RATE_RUB} ₽ за страницу. Пакеты не сгорают.
         </p>
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3">
+        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 xl:grid-cols-4">
           {PAGE_PACKAGES.map((item) => (
             <article
               key={item.id}
               className={
                 item.featured
                   ? "relative rounded-2xl bg-white p-5 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E]"
-                  : "rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]"
+                  : "relative rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]"
               }
             >
               {item.badge ? (
@@ -214,6 +215,7 @@ export function LandingSections({
                 onClick={() => {
                   setPayError("");
                   setPayingId(item.id);
+                  reachGoal("buy_click");
                   void createPayment(item.id)
                     .then((created) => {
                       window.location.href = created.confirmation_url;
@@ -276,6 +278,7 @@ export function LandingSections({
             onClick={() => {
               setPayError("");
               setPayingId(estimate.packId);
+              reachGoal("buy_click");
               void createPayment(estimate.packId, estimate.packCount)
                 .then((created) => {
                   window.location.href = created.confirmation_url;

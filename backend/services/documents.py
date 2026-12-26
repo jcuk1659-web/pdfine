@@ -13,8 +13,9 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.config import Settings
+from backend.config import Settings, get_settings
 from backend.db.models import Document, User
+from backend.db.session import session_factory
 from backend.services.pdf_engine import (
     SOURCE_LANGUAGE_CODES,
     TRANSLATION_PROFILES,
@@ -29,6 +30,7 @@ from backend.services.pdf_engine import (
 from backend.services.users import charge_pages, refund_pages
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_FINISHING: set[int] = set()
 
 
 class DocumentError(Exception):
@@ -114,6 +116,7 @@ async def translate_for_user(
     page_limit: int | None = None,
     source_lang: str | None = None,
     target_lang: str | None = None,
+    progressive: bool = False,
 ) -> Document:
     profile_name = normalize_profile(profile)
     resolved_source = normalize_source_lang(source_lang, settings.source_lang)
@@ -143,6 +146,13 @@ async def translate_for_user(
             blocks_json="[]",
             original_pdf_path="",
             result_pdf_path=None,
+            profile=profile_name,
+            source_lang=resolved_source,
+            target_lang=resolved_target,
+            status="ready",
+            charged_pages=charged,
+            job_pages_json=json.dumps(selected),
+            error_message="",
             created_at=datetime.utcnow(),
         )
         session.add(document)
@@ -156,6 +166,7 @@ async def translate_for_user(
         document.original_pdf_path = str(original)
         await session.commit()
 
+        first_batch = selected[:1] if progressive and len(selected) > 1 else selected
         try:
             translation = await asyncio.to_thread(
                 translate_pdf,
@@ -164,7 +175,7 @@ async def translate_for_user(
                 source_lang=resolved_source,
                 target_lang=resolved_target,
                 profile=profile_name,
-                page_indices=set(selected),
+                page_indices=set(first_batch),
             )
         except Exception:
             await refund_pages(session, user, charged)
@@ -174,10 +185,11 @@ async def translate_for_user(
             render_page_previews,
             result if result.is_file() else original,
             folder / "previews",
-            page_indices=selected,
+            page_indices=first_batch,
         )
         document.result_pdf_path = str(result)
-        document.translated_pages = len(selected)
+        document.translated_pages = len(first_batch)
+        document.status = "translating" if len(first_batch) < len(selected) else "ready"
         document.blocks_json = json.dumps(
             [block.to_dict() for block in translation.editor_blocks],
             ensure_ascii=False,
@@ -189,6 +201,172 @@ async def translate_for_user(
         staging.unlink(missing_ok=True)
 
 
+def job_page_indices(document: Document) -> list[int]:
+    """Return the charged 0-based pages of the current translation job."""
+
+    try:
+        payload = json.loads(document.job_pages_json or "[]")
+    except json.JSONDecodeError:
+        payload = []
+    if not isinstance(payload, list):
+        return []
+    pages: list[int] = []
+    for item in payload:
+        try:
+            pages.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return pages
+
+
+async def _append_page_translation(
+    session: AsyncSession,
+    settings: Settings,
+    document: Document,
+    page_index: int,
+) -> None:
+    """Translate one more charged page and rebuild the result PDF."""
+
+    original = Path(document.original_pdf_path)
+    folder = document_dir(settings, document.user_id, document.id)
+    partial = folder / "continue.pdf"
+    try:
+        translation = await asyncio.to_thread(
+            translate_pdf,
+            original,
+            partial,
+            source_lang=document.source_lang or settings.source_lang,
+            target_lang=document.target_lang or settings.target_lang,
+            profile=document.profile or "general",
+            page_indices={page_index},
+        )
+        merged = load_blocks(document) + [block.to_dict() for block in translation.editor_blocks]
+        result = folder / "result.pdf"
+        rebuilt = await asyncio.to_thread(rebuild_pdf, original, result, merged)
+        await asyncio.to_thread(
+            render_page_previews,
+            result,
+            folder / "previews",
+            page_indices=[page_index],
+        )
+    finally:
+        partial.unlink(missing_ok=True)
+
+    document.result_pdf_path = str(result)
+    document.blocks_json = json.dumps(
+        [block.to_dict() for block in rebuilt.editor_blocks],
+        ensure_ascii=False,
+    )
+    document.translated_pages = min(document.total_pages, document.translated_pages + 1)
+    await session.commit()
+    await session.refresh(document)
+
+
+async def finish_document_translation(document_id: int, user_id: int, settings: Settings | None = None) -> None:
+    """Translate the remaining charged pages after the editor is already open."""
+
+    if document_id in _FINISHING:
+        return
+    _FINISHING.add(document_id)
+    settings = settings or get_settings()
+    try:
+        async with session_factory()() as session:
+            document = await session.get(Document, document_id)
+            user = await session.get(User, user_id)
+            if document is None or user is None or document.user_id != user_id:
+                return
+            if (document.status or "ready") != "translating":
+                return
+            pages = job_page_indices(document)
+            try:
+                while document.translated_pages < len(pages):
+                    page_index = pages[document.translated_pages]
+                    await _append_page_translation(session, settings, document, page_index)
+            except Exception:
+                unfinished = max(0, len(pages) - document.translated_pages)
+                await refund_pages(session, user, unfinished)
+                document.status = "failed"
+                document.error_message = "Не удалось доперевести остальные страницы. Непереведённые страницы вернулись на баланс."
+                await session.commit()
+                return
+            document.status = "ready"
+            document.error_message = ""
+            await session.commit()
+    finally:
+        _FINISHING.discard(document_id)
+
+
+def schedule_finish_translation(document_id: int, user_id: int, settings: Settings | None = None) -> None:
+    """Start the remaining translation without blocking the upload response."""
+
+    asyncio.create_task(finish_document_translation(document_id, user_id, settings))
+
+
+async def resume_unfinished_translations(settings: Settings | None = None) -> None:
+    """Restart translations that were interrupted by a process restart."""
+
+    settings = settings or get_settings()
+    async with session_factory()() as session:
+        result = await session.execute(select(Document).where(Document.status == "translating"))
+        documents = list(result.scalars())
+    for document in documents:
+        schedule_finish_translation(document.id, document.user_id, settings)
+
+
+async def continue_document(
+    session: AsyncSession,
+    settings: Settings,
+    user: User,
+    document_id: int,
+) -> Document:
+    """Translate the next unpaid pages of an existing document."""
+
+    document = await get_owned_document(session, user, document_id)
+    if (document.status or "ready") == "translating":
+        raise DocumentError("Перевод ещё идёт. Дождитесь окончания.")
+    original = Path(document.original_pdf_path)
+    if not original.is_file():
+        raise DocumentError("Исходный PDF не найден.")
+    remaining = list(range(document.translated_pages, document.total_pages))
+    if not remaining:
+        raise DocumentError("Все страницы этого файла уже переведены.")
+
+    charged = await charge_pages(session, user, len(remaining))
+    selected = remaining[:charged]
+    folder = document_dir(settings, user.id, document.id)
+    partial = folder / "continue.pdf"
+    try:
+        translation = await asyncio.to_thread(
+            translate_pdf,
+            original,
+            partial,
+            source_lang=document.source_lang or settings.source_lang,
+            target_lang=document.target_lang or settings.target_lang,
+            profile=document.profile or "general",
+            page_indices=set(selected),
+        )
+        merged = load_blocks(document) + [block.to_dict() for block in translation.editor_blocks]
+        result = folder / "result.pdf"
+        rebuilt = await asyncio.to_thread(rebuild_pdf, original, result, merged)
+        pages = rebuilt.translated_page_indices
+        await asyncio.to_thread(render_page_previews, result, folder / "previews", page_indices=pages)
+    except Exception:
+        await refund_pages(session, user, charged)
+        raise
+    finally:
+        partial.unlink(missing_ok=True)
+
+    document.result_pdf_path = str(result)
+    document.blocks_json = json.dumps(
+        [block.to_dict() for block in rebuilt.editor_blocks],
+        ensure_ascii=False,
+    )
+    document.translated_pages = min(document.total_pages, document.translated_pages + len(selected))
+    await session.commit()
+    await session.refresh(document)
+    return document
+
+
 async def rebuild_document(
     session: AsyncSession,
     settings: Settings,
@@ -197,6 +375,8 @@ async def rebuild_document(
     blocks: list[dict],
 ) -> Document:
     document = await get_owned_document(session, user, document_id)
+    if (document.status or "ready") == "translating":
+        raise DocumentError("Перевод ещё идёт. Дождитесь окончания.")
     original = Path(document.original_pdf_path)
     if not original.is_file():
         raise DocumentError("Исходный PDF не найден.")

@@ -24,7 +24,7 @@ import {
   pagesWord,
   type LanguageOption,
 } from "@/lib/languages";
-import { PAGE_RATE_RUB } from "@/lib/pricing";
+import { PAGE_PACKAGES } from "@/lib/pricing";
 import type { PublicConfig, UserMe } from "@/lib/types";
 
 const FEATURES = [
@@ -113,12 +113,14 @@ export function HomeScreen() {
   }, []);
 
   const target = TARGET_LANGUAGES.find((item) => item.code === targetLang) ?? TARGET_LANGUAGES[0];
-  const freePages = config?.guest_free_pages ?? 25;
+  const freePages = config?.guest_free_pages ?? 5;
+  const starter = PAGE_PACKAGES[0];
   async function sendFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setError("Нужен файл PDF.");
       return;
     }
+    reachGoal("upload_start");
     setError("");
     setBusy(true);
     try {
@@ -235,11 +237,11 @@ export function HomeScreen() {
         <p className="mt-2.5 max-w-[32rem] text-[14px] leading-relaxed text-[#66737D] sm:mt-3 sm:text-base">
           <span className="sm:hidden">
             {target.result[0].toUpperCase() + target.result.slice(1)} PDF с таблицами и схемами. {freePages}{" "}
-            {pagesWord(freePages)} бесплатно.
+            {pagesWord(freePages)} бесплатно, дальше {starter.pages} страниц за {starter.price}.
           </span>
           <span className="hidden sm:inline">
             Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.
-            Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста.
+            Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста. Дальше пакет {starter.pages} страниц за {starter.price}.
           </span>
         </p>
       </header>
@@ -284,10 +286,10 @@ export function HomeScreen() {
                 {busy ? <Loader2 className="size-5 animate-spin sm:size-6" /> : <CloudUpload className="size-5 sm:size-6" />}
               </div>
               <p className="mt-2.5 text-[15px] font-semibold text-[#1B242C] sm:mt-3 sm:text-base">
-                {busy ? "Перевожу страницы…" : "Перетащите PDF сюда"}
+                {busy ? "Открываю первую страницу…" : "Перетащите PDF сюда"}
               </p>
               <p className="mt-1 text-sm text-[#8B97A3]">
-                {busy ? "Это может занять минуту" : "или нажмите кнопку ниже"}
+                {busy ? "Остальные страницы допереведём уже в редакторе" : "или нажмите кнопку ниже"}
               </p>
             </div>
 
@@ -310,7 +312,7 @@ export function HomeScreen() {
                 "Перевожу…"
               ) : (
                 <>
-                  <span className="sm:hidden">Бесплатный перевод</span>
+                  <span className="sm:hidden">Перевести бесплатно</span>
                   <span className="hidden sm:inline">
                     Перевести {freePages} {pagesWord(freePages)} бесплатно
                   </span>
@@ -340,7 +342,7 @@ export function HomeScreen() {
             </div>
 
             <p className="mt-2.5 text-center text-xs text-[#8B97A3] sm:mt-3 sm:text-sm">
-              Дальше — от {PAGE_RATE_RUB} ₽ за страницу, есть редактор
+              Дальше — {starter.pages} страниц за {starter.price}, есть редактор
             </p>
             {error ? <p className="mt-2 text-center text-sm text-[#B42318]">{error}</p> : null}
           </div>

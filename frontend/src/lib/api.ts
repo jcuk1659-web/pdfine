@@ -84,14 +84,19 @@ export function loadConfig(): Promise<PublicConfig> {
 export function createPayment(
   packId: string,
   packCount = 1,
+  returnPath?: string,
 ): Promise<{ confirmation_url: string }> {
   return apiJson<{ confirmation_url: string }>("/api/payments/create", {
     method: "POST",
-    body: JSON.stringify({ pack_id: packId, pack_count: packCount }),
+    body: JSON.stringify({ pack_id: packId, pack_count: packCount, return_path: returnPath }),
   }).then((created) => {
     reachGoal("payment_start");
     return created;
   });
+}
+
+export function continueTranslation(documentId: string): Promise<DocumentPayload> {
+  return apiJson<DocumentPayload>(`/api/documents/${documentId}/continue`, { method: "POST" });
 }
 
 export function syncPayments(): Promise<{ pages_balance: number }> {

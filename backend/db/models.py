@@ -37,6 +37,13 @@ class Document(Base):
     blocks_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     original_pdf_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     result_pdf_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    profile: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
+    source_lang: Mapped[str] = mapped_column(String(16), nullable=False, default="auto")
+    target_lang: Mapped[str] = mapped_column(String(16), nullable=False, default="ru")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ready")
+    charged_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    job_pages_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    error_message: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
 
     user: Mapped[User] = relationship(back_populates="documents")

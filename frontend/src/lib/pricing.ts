@@ -11,6 +11,14 @@ export type PagePackage = {
 };
 
 export const PAGE_PACKAGES: PagePackage[] = [
+  {
+    id: "10",
+    pages: 10,
+    priceRub: 59,
+    price: "59 ₽",
+    note: "Доперевести короткий файл",
+    badge: "Старт",
+  },
   { id: "30", pages: 30, priceRub: 149, price: "149 ₽", note: "Для разовой инструкции" },
   {
     id: "150",
@@ -24,8 +32,8 @@ export const PAGE_PACKAGES: PagePackage[] = [
   { id: "600", pages: 600, priceRub: 1490, price: "1 490 ₽", note: "Для каталогов и серий" },
 ];
 
-/** Rough per-page rate from the entry pack (shown on the landing). */
-export const PAGE_RATE_RUB = Math.round(PAGE_PACKAGES[0].priceRub / PAGE_PACKAGES[0].pages);
+/** Rough per-page rate from the 30-page pack (shown on the landing). */
+export const PAGE_RATE_RUB = 5;
 
 export type PriceEstimate = {
   pages: number;

@@ -36,13 +36,14 @@ class PageMetricOut(BaseModel):
 class PublicConfigOut(BaseModel):
     telegram_bot_username: str = ""
     telegram_bonus_pages: int = 2
-    guest_free_pages: int = 25
+    guest_free_pages: int = 5
     payments_enabled: bool = False
 
 
 class PaymentCreateIn(BaseModel):
     pack_id: str
     pack_count: int = 1
+    return_path: str | None = None
 
 
 class PaymentCreateOut(BaseModel):
@@ -70,6 +71,9 @@ class UploadOut(BaseModel):
     pages_balance: int
     truncated: bool
     profile: str
+    status: str = "ready"
+    charged_pages: int = 0
+    error_message: str = ""
     blocks: list[EditorBlockIn]
     previews: list[PreviewOut]
     original_previews: list[PreviewOut] = Field(default_factory=list)
@@ -98,6 +102,9 @@ class DocumentOut(BaseModel):
     total_pages: int
     translated_pages: int
     pages_balance: int
+    status: str = "ready"
+    charged_pages: int = 0
+    error_message: str = ""
     blocks: list[EditorBlockIn]
     previews: list[PreviewOut]
     original_previews: list[PreviewOut]

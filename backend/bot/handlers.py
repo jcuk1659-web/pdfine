@@ -88,6 +88,7 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
         if payload.startswith("buy_"):
             code = payload.removeprefix("buy_")
             catalog = {
+                "10": ("10 страниц", "59 ₽", ""),
                 "30": ("30 страниц", "149 ₽", ""),
                 "150": ("150 страниц", "490 ₽", ""),
                 "600": ("600 страниц", "1 490 ₽", ""),

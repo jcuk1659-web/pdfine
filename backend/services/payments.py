@@ -20,6 +20,7 @@ YOOKASSA_API = "https://api.yookassa.ru/v3"
 
 # Server-side prices. The browser cannot choose the amount.
 PACKS: dict[str, dict[str, int | str]] = {
+    "10": {"pages": 10, "price_rub": 59, "title": "10 страниц"},
     "30": {"pages": 30, "price_rub": 149, "title": "30 страниц"},
     "150": {"pages": 150, "price_rub": 490, "title": "150 страниц", "pro_days": 30},
     "600": {"pages": 600, "price_rub": 1490, "title": "600 страниц"},
@@ -28,6 +29,23 @@ PACKS: dict[str, dict[str, int | str]] = {
 
 class PaymentError(Exception):
     """Checkout could not be started or confirmed."""
+
+
+def _payment_return_path(return_path: str | None) -> str:
+    """Keep the YooKassa return on this site and mark the payment return."""
+
+    raw = (return_path or "").strip()
+    if not raw.startswith("/") or raw.startswith("//") or "://" in raw or "\\" in raw:
+        return "/?payment=return"
+    path = raw.split("?", 1)[0]
+    if path != "/" and not path.startswith("/editor/"):
+        return "/?payment=return"
+    if path.startswith("/editor/"):
+        doc_id = path.removeprefix("/editor/")
+        if not doc_id.isdigit():
+            return "/?payment=return"
+        return f"/editor/{doc_id}?payment=return"
+    return "/?payment=return"
 
 
 def pack_or_error(pack_id: str) -> dict[str, int | str]:
@@ -49,6 +67,7 @@ async def create_checkout(
     user: User,
     pack_id: str,
     pack_count: int = 1,
+    return_path: str | None = None,
 ) -> str:
     if not settings.yookassa_enabled:
         raise PaymentError("Оплата пока не подключена.")
@@ -69,7 +88,7 @@ async def create_checkout(
     await session.commit()
     await session.refresh(payment)
 
-    return_url = settings.web_app_url.rstrip("/") + "/?payment=return"
+    return_url = settings.web_app_url.rstrip("/") + _payment_return_path(return_path)
     payload = {
         "amount": {"value": f"{price_rub:.2f}", "currency": "RUB"},
         "capture": True,

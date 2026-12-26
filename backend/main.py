@@ -39,7 +39,10 @@ from backend.services.documents import (
     load_blocks,
     page_metrics,
     preview_paths,
+    continue_document,
     rebuild_document,
+    resume_unfinished_translations,
+    schedule_finish_translation,
     translate_for_user,
 )
 from backend.services.telegram import bot_username
@@ -52,6 +55,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     settings.resolved_data_dir.mkdir(parents=True, exist_ok=True)
     await init_db(settings)
+    await resume_unfinished_translations(settings)
     yield
 
 
@@ -149,6 +153,9 @@ async def _document_out(
         total_pages=document.total_pages,
         translated_pages=document.translated_pages,
         pages_balance=_pages_balance_for_client(user, settings),
+        status=document.status or "ready",
+        charged_pages=document.charged_pages or document.translated_pages,
+        error_message=document.error_message or "",
         blocks=_block_models(document),
         previews=_preview_items(document, request, token),
         original_previews=_original_items(document, request, token),
@@ -198,7 +205,14 @@ async def payment_create(
     settings: Settings = Depends(get_settings),
 ) -> PaymentCreateOut:
     try:
-        url = await create_checkout(session, settings, user, body.pack_id.strip(), body.pack_count)
+        url = await create_checkout(
+            session,
+            settings,
+            user,
+            body.pack_id.strip(),
+            body.pack_count,
+            body.return_path,
+        )
     except PaymentError as exc:
         raise _http_error(exc) from exc
     return PaymentCreateOut(confirmation_url=url)
@@ -291,6 +305,7 @@ async def upload_pdf(
             pages=pages,
             source_lang=source_lang,
             target_lang=target_lang,
+            progressive=True,
         )
     except (PdfEngineError, DocumentError) as exc:
         raise _http_error(exc) from exc
@@ -299,7 +314,9 @@ async def upload_pdf(
     await session.refresh(user)
     token = user.session_token or ""
     _set_session_cookie(response, settings, token)
-    charged = document.translated_pages
+    if (document.status or "ready") == "translating":
+        schedule_finish_translation(document.id, user.id, settings)
+    charged = document.charged_pages or document.translated_pages
     return UploadOut(
         document_id=document.id,
         filename=document.filename,
@@ -307,14 +324,35 @@ async def upload_pdf(
         translated_pages=document.translated_pages,
         pages_charged=charged,
         pages_balance=_pages_balance_for_client(user, settings),
-        truncated=document.translated_pages < document.total_pages,
+        truncated=charged < document.total_pages,
         profile=profile,
+        status=document.status or "ready",
+        charged_pages=charged,
+        error_message=document.error_message or "",
         blocks=_block_models(document),
         previews=_preview_items(document, request, token),
         original_previews=_original_items(document, request, token),
         layout_previews=_layout_items(document, request, token),
         pages=[PageMetricOut.model_validate(item) for item in await asyncio.to_thread(page_metrics, document)],
     )
+
+
+@app.post("/api/documents/{doc_id}/continue", response_model=DocumentOut)
+async def continue_translation(
+    doc_id: int,
+    request: Request,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> DocumentOut:
+    try:
+        document = await continue_document(session, settings, user, doc_id)
+    except (PdfEngineError, DocumentError) as exc:
+        raise _http_error(exc) from exc
+    except BalanceError as exc:
+        raise _http_error(exc, status=402) from exc
+    await session.refresh(user)
+    return await _document_out(document, request, user.session_token or "", user)
 
 
 @app.post("/api/rebuild/{doc_id}", response_model=RebuildOut)
@@ -363,6 +401,8 @@ async def read_document(
         raise _http_error(exc, status=404) from exc
     token = user.session_token or ""
     _set_session_cookie(response, settings, token)
+    if (document.status or "ready") == "translating":
+        schedule_finish_translation(document.id, user.id, settings)
     return await _document_out(document, request, token, user)
 
 

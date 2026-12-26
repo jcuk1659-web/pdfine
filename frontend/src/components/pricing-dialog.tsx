@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ApiError, createPayment } from "@/lib/api";
+import { reachGoal } from "@/lib/metrika";
 import { pagesWord } from "@/lib/languages";
 import { PAGE_PACKAGES } from "@/lib/pricing";
 
@@ -19,17 +20,19 @@ type PricingDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   balance: number | null;
+  returnPath?: string;
 };
 
-export function PricingDialog({ open, onOpenChange, balance }: PricingDialogProps) {
+export function PricingDialog({ open, onOpenChange, balance, returnPath }: PricingDialogProps) {
   const [notice, setNotice] = useState("");
   const [payingId, setPayingId] = useState("");
 
   async function buy(packId: string) {
     setNotice("");
     setPayingId(packId);
+    reachGoal("buy_click");
     try {
-      const created = await createPayment(packId);
+      const created = await createPayment(packId, 1, returnPath);
       window.location.href = created.confirmation_url;
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Не удалось открыть оплату.";
@@ -58,14 +61,14 @@ export function PricingDialog({ open, onOpenChange, balance }: PricingDialogProp
           </p>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {PAGE_PACKAGES.map((item) => (
             <article
               key={item.id}
               className={
                 item.featured
                   ? "relative rounded-2xl bg-white p-4 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E]"
-                  : "rounded-2xl bg-white p-4 ring-1 ring-[#E6EBEF]"
+                  : "relative rounded-2xl bg-white p-4 ring-1 ring-[#E6EBEF]"
               }
             >
               {item.badge ? (
