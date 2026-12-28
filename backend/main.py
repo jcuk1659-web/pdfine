@@ -46,7 +46,7 @@ from backend.services.documents import (
     translate_for_user,
 )
 from backend.services.telegram import bot_username
-from backend.services.pdf_engine import PdfEngineError
+from backend.services.pdf_engine import PdfEngineError, looks_like_pdf
 from backend.services.payments import PaymentError, create_checkout, handle_notification, sync_user_payments
 from backend.services.users import BalanceError
 
@@ -290,6 +290,8 @@ async def upload_pdf(
     payload = await file.read()
     if not payload:
         raise HTTPException(status_code=400, detail="Файл пустой.")
+    if not looks_like_pdf(payload):
+        raise HTTPException(status_code=400, detail="Нужен файл PDF.")
     if len(payload) > 100 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Файл больше 100 МБ. Загрузите PDF до 100 МБ.")
     try:

@@ -631,7 +631,15 @@ def _load_env() -> None:
     load_dotenv(_PROJECT_ROOT / ".env")
 
 
+def looks_like_pdf(payload: bytes) -> bool:
+    """True when the upload starts with a PDF header, allowing a short prefix."""
+
+    return b"%PDF" in payload[:1024]
+
+
 def _ensure_open_document(document: pymupdf.Document) -> None:
+    if not document.is_pdf:
+        raise PdfEngineError("Нужен файл PDF.")
     if document.needs_pass:
         raise PdfEngineError("PDF закрыт паролем. Снимите пароль и повторите.")
 
@@ -711,6 +719,26 @@ def _ocr_enabled() -> bool:
     return (os.getenv("OCR_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _tessdata_dir() -> Path | None:
+    """Return the first existing Tesseract data directory."""
+
+    candidates: list[Path] = []
+    prefix = (os.getenv("TESSDATA_PREFIX") or "").strip()
+    if prefix:
+        candidates.append(Path(prefix))
+    candidates.extend(
+        (
+            Path("/usr/share/tesseract-ocr/5/tessdata"),
+            Path("/usr/share/tesseract-ocr/4.00/tessdata"),
+            Path("/usr/share/tessdata"),
+        )
+    )
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
 def _tesseract_lang(source_lang: str) -> str:
     """Best-effort Tesseract pack list for mixed source pages."""
 
@@ -725,9 +753,20 @@ def _tesseract_lang(source_lang: str) -> str:
         "ja": "jpn+eng",
         "ko": "kor+eng",
         "uk": "ukr+eng",
+        "kk": "kaz+eng",
         "ar": "ara+eng",
     }
-    return mapping.get((source_lang or "auto").lower(), "eng")
+    requested = mapping.get((source_lang or "auto").lower(), "eng")
+    tessdata = _tessdata_dir()
+    if tessdata is None:
+        return requested
+    installed = {path.stem for path in tessdata.glob("*.traineddata")}
+    available = [lang for lang in requested.split("+") if lang in installed]
+    if available:
+        return "+".join(available)
+    if "eng" in installed:
+        return "eng"
+    return requested
 
 
 def _page_has_images(document: pymupdf.Document, page_indices: set[int]) -> bool:

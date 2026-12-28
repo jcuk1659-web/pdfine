@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 from datetime import datetime
 from time import time_ns
@@ -28,6 +29,8 @@ from backend.services.pdf_engine import (
     translate_pdf,
 )
 from backend.services.users import charge_pages, refund_pages
+
+logger = logging.getLogger(__name__)
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _FINISHING: set[int] = set()
@@ -283,6 +286,7 @@ async def finish_document_translation(document_id: int, user_id: int, settings: 
                     page_index = pages[document.translated_pages]
                     await _append_page_translation(session, settings, document, page_index)
             except Exception:
+                logger.exception("Не удалось доперевести документ %s", document_id)
                 unfinished = max(0, len(pages) - document.translated_pages)
                 await refund_pages(session, user, unfinished)
                 document.status = "failed"
