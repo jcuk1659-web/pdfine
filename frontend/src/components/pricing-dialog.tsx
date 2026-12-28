@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { ApiError, createPayment } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
-import { pagesWord } from "@/lib/languages";
+import { pagesAccusative, pagesWord } from "@/lib/languages";
 import { estimatePrice, PAGE_PACKAGES } from "@/lib/pricing";
 
 type PricingDialogProps = {
@@ -54,11 +54,11 @@ export function PricingDialog({
       <DialogContent className="w-full sm:max-w-[920px]!">
         <DialogHeader>
           <DialogTitle className="text-xl font-bold text-[#1B242C]">
-            {offer ? `Доперевести ещё ${neededPages} ${pagesWord(neededPages)}` : "Баланс и тарифы"}
+            {offer ? `Доперевести ещё ${neededPages} ${pagesAccusative(neededPages)}` : "Баланс и тарифы"}
           </DialogTitle>
           <DialogDescription>
             {offer
-              ? `Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")} ₽. Страницы остаются на балансе.`
+              ? `Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")}\u00A0₽. Страницы остаются на балансе.`
               : "Страницы списываются при переводе и остаются на балансе, пока вы их не используете."}
           </DialogDescription>
         </DialogHeader>

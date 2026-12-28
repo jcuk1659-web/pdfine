@@ -33,7 +33,7 @@ import {
   syncPayments,
 } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
-import { pagesWord } from "@/lib/languages";
+import { pagesLeftPhrase, pagesWord } from "@/lib/languages";
 import { estimatePrice } from "@/lib/pricing";
 import type { DocumentPayload, EditorBlock, PageMetric, PublicConfig, UserMe } from "@/lib/types";
 
@@ -44,17 +44,17 @@ function pagesToBuy(remaining: number, balance: number): number {
 function paywallOfferText(remaining: number, balance: number): string {
   const need = pagesToBuy(remaining, balance);
   if (need <= 0) {
-    return `Осталось ${remaining} ${pagesWord(remaining)}. На балансе хватает страниц, перевод продолжится с того же файла.`;
+    return `${pagesLeftPhrase(remaining)}. На балансе хватает страниц, перевод продолжится с того же файла.`;
   }
   const offer = estimatePrice(need);
-  return `Осталось ${remaining} ${pagesWord(remaining)}. Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")} ₽.`;
+  return `${pagesLeftPhrase(remaining)}. Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")}\u00A0₽.`;
 }
 
 function buyRestLabel(remaining: number, balance: number): string {
   const need = pagesToBuy(remaining, balance);
   if (need <= 0) return "Доперевести и скачать";
   const offer = estimatePrice(need);
-  return `Доперевести за ${offer.priceRub.toLocaleString("ru-RU")} ₽`;
+  return `Доперевести за ${offer.priceRub.toLocaleString("ru-RU")}\u00A0₽`;
 }
 
 async function syncPaidBalance(before: number): Promise<number> {
