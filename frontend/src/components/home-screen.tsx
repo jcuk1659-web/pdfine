@@ -15,7 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ApiError, loadConfig, loadUser, rememberToken, syncPayments, uploadPdf } from "@/lib/api";
+import { ApiError, checkoutBalanceBefore, loadConfig, loadUser, notePaymentSuccess, rememberToken, syncPayments, uploadPdf } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
 import {
   PROFILES,
@@ -92,11 +92,11 @@ export function HomeScreen() {
         setUser(me);
         setConfig(cfg);
         if (new URLSearchParams(window.location.search).get("payment") === "return") {
-          const before = me.pages_balance;
+          const before = checkoutBalanceBefore() ?? me.pages_balance;
           void syncPayments()
             .then((synced) => {
               if (cancelled) return;
-              if (synced.pages_balance > before) reachGoal("payment_success");
+              if (synced.pages_balance > before) notePaymentSuccess(synced.pages_balance);
               setUser((current) => (current ? { ...current, pages_balance: synced.pages_balance } : current));
               setPricingOpen(true);
               window.history.replaceState({}, "", "/");
@@ -354,7 +354,11 @@ export function HomeScreen() {
         </div>
       </section>
 
-      <LandingSections freePages={freePages} onScrollUpload={scrollToUpload} />
+      <LandingSections
+        freePages={freePages}
+        balance={user?.pages_balance ?? null}
+        onScrollUpload={scrollToUpload}
+      />
 
       <PricingDialog
         open={pricingOpen}

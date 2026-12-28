@@ -25,14 +25,37 @@ import {
   downloadPdf,
   loadConfig,
   loadDocument,
+  checkoutBalanceBefore,
   loadUser,
+  notePaymentSuccess,
   rebuildPdf,
   rememberToken,
   syncPayments,
 } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
 import { pagesWord } from "@/lib/languages";
+import { estimatePrice } from "@/lib/pricing";
 import type { DocumentPayload, EditorBlock, PageMetric, PublicConfig, UserMe } from "@/lib/types";
+
+function pagesToBuy(remaining: number, balance: number): number {
+  return Math.max(0, remaining - Math.max(0, balance));
+}
+
+function paywallOfferText(remaining: number, balance: number): string {
+  const need = pagesToBuy(remaining, balance);
+  if (need <= 0) {
+    return `Осталось ${remaining} ${pagesWord(remaining)}. На балансе хватает страниц, перевод продолжится с того же файла.`;
+  }
+  const offer = estimatePrice(need);
+  return `Осталось ${remaining} ${pagesWord(remaining)}. Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")} ₽.`;
+}
+
+function buyRestLabel(remaining: number, balance: number): string {
+  const need = pagesToBuy(remaining, balance);
+  if (need <= 0) return "Доперевести и скачать";
+  const offer = estimatePrice(need);
+  return `Доперевести за ${offer.priceRub.toLocaleString("ru-RU")} ₽`;
+}
 
 async function syncPaidBalance(before: number): Promise<number> {
   let balance = before;
@@ -468,11 +491,11 @@ export function EditorScreen({ documentId }: { documentId: string }) {
         setConfig(cfg);
         setError(doc.error_message || "");
         if (paymentReturn) {
-          const before = me.pages_balance;
+          const before = checkoutBalanceBefore() ?? me.pages_balance;
           void syncPaidBalance(before)
             .then(async (balance) => {
               if (cancelled) return;
-              if (balance > before) reachGoal("payment_success");
+              if (balance > before) notePaymentSuccess(balance);
               setUser((current) => (current ? { ...current, pages_balance: balance } : current));
               window.history.replaceState({}, "", `/editor/${documentId}`);
               let currentDoc = doc;
@@ -566,6 +589,13 @@ export function EditorScreen({ documentId }: { documentId: string }) {
     if (!document || document.status === "translating") return;
     if (document.translated_pages < document.total_pages) reachGoal("paywall_view");
   }, [document?.status, document?.translated_pages, document?.total_pages]);
+
+  useEffect(() => {
+    if (!document || document.status === "translating") return;
+    if (document.translated_pages >= document.total_pages) return;
+    if ((user?.pages_balance ?? 0) > 0) return;
+    setPricingOpen(true);
+  }, [document?.status, document?.translated_pages, document?.total_pages, user?.pages_balance]);
 
   const metric = document?.pages.find((item) => item.page === page);
   const original = document?.original_previews.find((item) => item.page === page);
@@ -759,12 +789,12 @@ export function EditorScreen({ documentId }: { documentId: string }) {
             <div className="mx-auto mt-4 flex w-full max-w-[760px] flex-col gap-3 rounded-[20px] bg-white px-4 py-4 shadow-[0_12px_32px_rgba(24,117,126,0.10)] ring-1 ring-[#18757E]/20 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-semibold text-[#1B242C]">
-                  Переведены {document.translated_pages} из {document.total_pages} стр.
+                  Переведены {document.translated_pages} из {document.total_pages} стр. Скачать можно после полного перевода.
                 </p>
                 <p className="mt-1 text-sm text-[#5E6A75]">
                   {busy
                     ? "Допереводим оставшиеся страницы этого файла…"
-                    : `Осталось ${document.total_pages - document.translated_pages} ${pagesWord(document.total_pages - document.translated_pages)}. Купите пакет — перевод продолжится с того же файла.`}
+                    : paywallOfferText(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)}
                 </p>
               </div>
               {(user?.pages_balance ?? document.pages_balance ?? 0) > 0 ? (
@@ -783,7 +813,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                   onClick={() => setPricingOpen(true)}
                   className="h-11 shrink-0 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white hover:bg-[#14656d]"
                 >
-                  Купить и доперевести
+                  {buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)}
                 </Button>
               )}
             </div>
@@ -852,14 +882,26 @@ export function EditorScreen({ documentId }: { documentId: string }) {
             <Button
               type="button"
               disabled={busy || document.status === "translating"}
-              onClick={() => void rebuildAndDownload()}
+              onClick={() => {
+                if (document.translated_pages < document.total_pages) {
+                  if ((user?.pages_balance ?? 0) > 0) {
+                    void continuePaidPages();
+                    return;
+                  }
+                  setPricingOpen(true);
+                  return;
+                }
+                void rebuildAndDownload();
+              }}
               className="mt-4 h-12 w-full rounded-xl bg-[#18757E] text-base font-semibold text-white hover:bg-[#14656d]"
             >
               {busy || document.status === "translating" ? <Loader2 className="animate-spin" /> : null}
               {document.status === "translating"
                 ? "Допереводим остальные страницы…"
                 : document.translated_pages < document.total_pages
-                  ? "Скачать переведённые страницы"
+                  ? (user?.pages_balance ?? 0) > 0
+                    ? "Перевести остальное"
+                    : buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)
                   : "Пересобрать и скачать PDF"}
             </Button>
           </section>
@@ -871,6 +913,11 @@ export function EditorScreen({ documentId }: { documentId: string }) {
         onOpenChange={setPricingOpen}
         balance={user?.pages_balance ?? document?.pages_balance ?? null}
         returnPath={`/editor/${documentId}`}
+        neededPages={
+          document && document.translated_pages < document.total_pages
+            ? Math.max(0, document.total_pages - document.translated_pages - (user?.pages_balance ?? 0))
+            : 0
+        }
       />
     </main>
   );

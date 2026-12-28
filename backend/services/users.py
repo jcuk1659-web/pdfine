@@ -5,11 +5,11 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import Settings
-from backend.db.models import Payment, User
+from backend.db.models import Document, Payment, User
 
 
 class BalanceError(Exception):
@@ -88,6 +88,42 @@ async def link_telegram(
                 created_at=datetime.utcnow(),
             )
         )
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+async def cap_unpaid_free_balance(
+    session: AsyncSession,
+    settings: Settings,
+    user: User,
+) -> User:
+    """Keep unpaid leftover trial pages within the current free allowance.
+
+    Paid balances and manual grants of 100 pages or more stay untouched.
+    """
+
+    if not settings.page_limits_enabled or user.pages_balance >= 100:
+        return user
+    paid = await session.execute(
+        select(Payment.id).where(
+            Payment.user_id == user.id,
+            Payment.status == "succeeded",
+        )
+    )
+    if paid.scalar_one_or_none() is not None:
+        return user
+    consumed_result = await session.execute(
+        select(func.coalesce(func.sum(Document.charged_pages), 0)).where(Document.user_id == user.id)
+    )
+    consumed = int(consumed_result.scalar_one() or 0)
+    allowance = settings.guest_free_pages
+    if await _telegram_bonus_granted(session, user.id):
+        allowance += settings.telegram_bonus_pages
+    capped = min(user.pages_balance, max(0, allowance - consumed))
+    if capped == user.pages_balance:
+        return user
+    user.pages_balance = capped
     await session.commit()
     await session.refresh(user)
     return user

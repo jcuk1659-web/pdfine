@@ -103,11 +103,13 @@ function faqItems(freePages: number): { q: string; a: string }[] {
 
 type LandingSectionsProps = {
   freePages: number;
+  balance: number | null;
   onScrollUpload: () => void;
 };
 
 export function LandingSections({
   freePages,
+  balance,
   onScrollUpload,
 }: LandingSectionsProps) {
   const [pagesInput, setPagesInput] = useState("30");
@@ -216,7 +218,7 @@ export function LandingSections({
                   setPayError("");
                   setPayingId(item.id);
                   reachGoal("buy_click");
-                  void createPayment(item.id)
+                  void createPayment(item.id, 1, undefined, balance)
                     .then((created) => {
                       window.location.href = created.confirmation_url;
                     })
@@ -279,7 +281,7 @@ export function LandingSections({
               setPayError("");
               setPayingId(estimate.packId);
               reachGoal("buy_click");
-              void createPayment(estimate.packId, estimate.packCount)
+              void createPayment(estimate.packId, estimate.packCount, undefined, balance)
                 .then((created) => {
                   window.location.href = created.confirmation_url;
                 })

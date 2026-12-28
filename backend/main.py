@@ -418,6 +418,11 @@ async def download_pdf(
         document = await get_owned_document(session, user, doc_id)
     except DocumentError as exc:
         raise _http_error(exc, status=404) from exc
+    if (document.translated_pages or 0) < (document.total_pages or 0):
+        raise HTTPException(
+            status_code=402,
+            detail="Файл переведён не полностью. Оплатите оставшиеся страницы, чтобы скачать PDF.",
+        )
     path = Path(document.result_pdf_path or "")
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Переведённый PDF ещё не готов.")

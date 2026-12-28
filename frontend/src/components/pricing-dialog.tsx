@@ -14,16 +14,24 @@ import {
 import { ApiError, createPayment } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
 import { pagesWord } from "@/lib/languages";
-import { PAGE_PACKAGES } from "@/lib/pricing";
+import { estimatePrice, PAGE_PACKAGES } from "@/lib/pricing";
 
 type PricingDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   balance: number | null;
   returnPath?: string;
+  neededPages?: number;
 };
 
-export function PricingDialog({ open, onOpenChange, balance, returnPath }: PricingDialogProps) {
+export function PricingDialog({
+  open,
+  onOpenChange,
+  balance,
+  returnPath,
+  neededPages = 0,
+}: PricingDialogProps) {
+  const offer = neededPages > 0 ? estimatePrice(neededPages) : null;
   const [notice, setNotice] = useState("");
   const [payingId, setPayingId] = useState("");
 
@@ -32,7 +40,7 @@ export function PricingDialog({ open, onOpenChange, balance, returnPath }: Prici
     setPayingId(packId);
     reachGoal("buy_click");
     try {
-      const created = await createPayment(packId, 1, returnPath);
+      const created = await createPayment(packId, 1, returnPath, balance);
       window.location.href = created.confirmation_url;
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Не удалось открыть оплату.";
@@ -45,9 +53,13 @@ export function PricingDialog({ open, onOpenChange, balance, returnPath }: Prici
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-full sm:max-w-[920px]!">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-[#1B242C]">Баланс и тарифы</DialogTitle>
+          <DialogTitle className="text-xl font-bold text-[#1B242C]">
+            {offer ? `Доперевести ещё ${neededPages} ${pagesWord(neededPages)}` : "Баланс и тарифы"}
+          </DialogTitle>
           <DialogDescription>
-            Страницы списываются при переводе и остаются на балансе, пока вы их не используете.
+            {offer
+              ? `Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")} ₽. Страницы остаются на балансе.`
+              : "Страницы списываются при переводе и остаются на балансе, пока вы их не используете."}
           </DialogDescription>
         </DialogHeader>
 
@@ -66,7 +78,7 @@ export function PricingDialog({ open, onOpenChange, balance, returnPath }: Prici
             <article
               key={item.id}
               className={
-                item.featured
+                offer?.packId === item.id || (!offer && item.featured)
                   ? "relative rounded-2xl bg-white p-4 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E]"
                   : "relative rounded-2xl bg-white p-4 ring-1 ring-[#E6EBEF]"
               }

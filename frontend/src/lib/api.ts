@@ -81,11 +81,43 @@ export function loadConfig(): Promise<PublicConfig> {
   return apiJson<PublicConfig>("/api/public/config");
 }
 
+const CHECKOUT_BALANCE_KEY = "pdf_checkout_balance";
+
+/** Remember the balance from before YooKassa so the return can count a real payment. */
+export function rememberCheckoutBalance(balance: number): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.setItem(CHECKOUT_BALANCE_KEY, String(balance));
+}
+
+/** Balance saved before checkout, or null if this visit did not start a payment. */
+export function checkoutBalanceBefore(): number | null {
+  if (typeof window === "undefined") return null;
+  const raw = sessionStorage.getItem(CHECKOUT_BALANCE_KEY);
+  if (raw === null || raw === "") return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+export function clearCheckoutBalance(): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem(CHECKOUT_BALANCE_KEY);
+}
+
+/** Fire payment_success only when the balance grew after a checkout started on this visit. */
+export function notePaymentSuccess(balance: number): void {
+  const before = checkoutBalanceBefore();
+  if (before === null) return;
+  if (balance > before) reachGoal("payment_success");
+  clearCheckoutBalance();
+}
+
 export function createPayment(
   packId: string,
   packCount = 1,
   returnPath?: string,
+  balanceBefore?: number | null,
 ): Promise<{ confirmation_url: string }> {
+  if (typeof balanceBefore === "number") rememberCheckoutBalance(balanceBefore);
   return apiJson<{ confirmation_url: string }>("/api/payments/create", {
     method: "POST",
     body: JSON.stringify({ pack_id: packId, pack_count: packCount, return_path: returnPath }),

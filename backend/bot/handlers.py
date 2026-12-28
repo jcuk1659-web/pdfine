@@ -16,6 +16,7 @@ from backend.services.documents import DocumentError, translate_for_user
 from backend.services.pdf_engine import PdfEngineError
 from backend.services.users import (
     BalanceError,
+    cap_unpaid_free_balance,
     get_or_create_telegram_user,
     get_user_by_token,
     link_telegram,
@@ -149,6 +150,7 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
             payload = tmp_path.read_bytes()
             async with session_factory() as session:
                 user = await get_or_create_telegram_user(session, settings, message.from_user.id)
+                user = await cap_unpaid_free_balance(session, settings, user)
                 if settings.page_limits_enabled and user.pages_balance <= 0:
                     raise BalanceError("Недостаточно страниц на балансе.")
                 stored = await translate_for_user(
@@ -174,7 +176,12 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
                 )
                 if keyboard is None:
                     caption = f"{caption}\nРедактор: {editor_url}"
-                if result_path.is_file():
+                if stored.translated_pages < stored.total_pages:
+                    await message.answer(
+                        caption + "\nСкачать PDF можно после оплаты оставшихся страниц в редакторе.",
+                        reply_markup=keyboard,
+                    )
+                elif result_path.is_file():
                     await message.answer_document(
                         FSInputFile(result_path, filename=Path(name).stem + ".ru.pdf"),
                         caption=caption,

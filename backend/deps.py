@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import Settings, get_settings
 from backend.db.models import User
 from backend.db.session import get_session
-from backend.services.users import create_guest_user, get_user_by_token
+from backend.services.users import cap_unpaid_free_balance, create_guest_user, get_user_by_token
 
 
 async def current_user(
@@ -25,4 +25,4 @@ async def current_user(
     user = await get_user_by_token(session, raw)
     if user is None:
         user = await create_guest_user(session, settings)
-    return user
+    return await cap_unpaid_free_balance(session, settings, user)
