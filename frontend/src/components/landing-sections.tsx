@@ -126,7 +126,7 @@ export function LandingSections({
           Реальные примеры перевода
         </h2>
         <p className="mx-auto mt-2 max-w-2xl px-1 text-center text-sm text-[#66737D] sm:text-base">
-          Скачайте исходник и перевод — проверьте таблицы, числа и выделяемость текста сами.
+          Скачайте исходник и перевод и проверьте таблицы, числа и текст.
         </p>
         <div className="mt-5 flex flex-col items-stretch justify-center gap-2 sm:mt-6 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a

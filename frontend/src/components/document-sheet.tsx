@@ -68,130 +68,47 @@ const COPY: Record<"zh" | "ru", SheetCopy> = {
 export function DocumentSheet({
   locale,
   caption,
-  compact = false,
+  className = "",
 }: {
   locale: "zh" | "ru";
   caption: string;
-  /** Tighter type and padding for mobile side-by-side previews. */
   compact?: boolean;
+  className?: string;
 }) {
   const copy = COPY[locale];
-  const previewRows = compact ? copy.rows.slice(0, 4) : copy.rows;
+  const previewRows = copy.rows.slice(0, 4);
   return (
-    <figure
-      className={
-        compact
-          ? "mx-auto flex h-full w-full min-w-0 flex-col"
-          : "mx-auto w-full max-w-[360px]"
-      }
-    >
-      <figcaption
-        className={
-          compact
-            ? "mb-1.5 text-center text-[10px] font-semibold tracking-[0.08em] text-[#6A7681] uppercase"
-            : "mb-2 text-center text-[11px] font-semibold tracking-[0.08em] text-[#6A7681] uppercase"
-        }
-      >
+    <figure className={`mx-auto flex h-full w-full min-w-0 flex-col ${className}`.trim()}>
+      <figcaption className="mb-2 text-center text-[11px] font-semibold tracking-[0.08em] text-[#6A7681] uppercase">
         {caption}
       </figcaption>
       <article
-        className={
-          compact
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-white p-2.5 shadow-[0_12px_32px_rgba(27,36,44,0.07)] ring-1 ring-black/[0.04] lg:rounded-[22px] lg:p-4"
-            : "rounded-[22px] bg-white p-3.5 shadow-[0_18px_48px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:p-4"
-        }
+        className="flex min-h-0 flex-1 flex-col rounded-[18px] bg-white p-2.5 shadow-[0_12px_32px_rgba(27,36,44,0.07)] ring-1 ring-black/[0.04] sm:rounded-[22px] sm:p-3.5"
         style={{ fontFamily: copy.font }}
       >
-        {/* Full header only on large screens — on mobile it wraps and looks broken. */}
-        <header
-          className={
-            compact
-              ? "mb-1.5 hidden border-b border-[#E6EBEF] pb-1.5 text-[8px] leading-tight text-[#8B97A2] lg:mb-2 lg:flex lg:items-start lg:justify-between lg:gap-3"
-              : "mb-2 flex items-start justify-between gap-3 border-b border-[#E6EBEF] pb-1.5 text-[8px] leading-tight text-[#8B97A2]"
-          }
-        >
+        <header className="mb-2 flex flex-col gap-0.5 border-b border-[#E6EBEF] pb-1.5 text-[9px] leading-snug text-[#8B97A2] sm:flex-row sm:items-start sm:justify-between sm:gap-3 sm:text-[10px]">
           <span className="min-w-0">{copy.kickerLeft}</span>
-          <span className="shrink-0 text-right">{copy.kickerRight}</span>
+          <span className="sm:max-w-[46%] sm:shrink-0 sm:text-right">{copy.kickerRight}</span>
         </header>
-        <h3
-          className={
-            compact
-              ? "text-[11px] leading-snug font-bold text-[#1B242C] lg:text-[13px]"
-              : "text-[13px] leading-tight font-bold text-[#1B242C]"
-          }
-        >
-          {copy.heading}
-        </h3>
-        <p
-          className={
-            compact
-              ? "mt-1 line-clamp-2 text-[8px] leading-[1.4] text-[#3C4953] lg:line-clamp-none lg:text-[9.5px] lg:leading-[1.45]"
-              : "mt-1 text-[9.5px] leading-[1.45] text-[#3C4953]"
-          }
-        >
-          {copy.lead}
-        </p>
-        <div className={compact ? "mt-1.5 lg:mt-1.5" : "mt-1.5"}>
+        <h3 className="text-[12px] leading-snug font-bold text-[#1B242C] sm:text-[13px]">{copy.heading}</h3>
+        <p className="mt-1 text-[10px] leading-[1.45] text-[#3C4953] sm:text-[11px]">{copy.lead}</p>
+        <div className="mt-2 min-w-0">
           <GearboxDrawing />
         </div>
-        <p
-          className={
-            compact
-              ? "mt-1 text-center text-[8px] text-[#4C5963] lg:text-[9px]"
-              : "text-center text-[9px] text-[#4C5963]"
-          }
-        >
-          {copy.figure}
-        </p>
-        <p
-          className={
-            compact
-              ? "mt-0.5 hidden text-[8px] leading-snug text-[#5C6973] lg:block"
-              : "mt-0.5 text-[8px] leading-snug text-[#5C6973]"
-          }
-        >
-          {copy.legend}
-        </p>
-        <h3
-          className={
-            compact
-              ? "mt-2 text-[11px] leading-snug font-bold text-[#1B242C] lg:mt-2.5 lg:text-[13px]"
-              : "mt-2.5 text-[13px] leading-tight font-bold text-[#1B242C]"
-          }
-        >
+        <p className="mt-1 text-center text-[9px] text-[#4C5963] sm:text-[10px]">{copy.figure}</p>
+        <p className="mt-0.5 hidden text-[9px] leading-snug text-[#5C6973] sm:block">{copy.legend}</p>
+        <h3 className="mt-2 text-[12px] leading-snug font-bold text-[#1B242C] sm:mt-2.5 sm:text-[13px]">
           {copy.section}
         </h3>
-        <p
-          className={
-            compact
-              ? "mt-1 hidden text-[9.5px] leading-snug text-[#3C4953] lg:block"
-              : "mt-1 text-[9.5px] leading-snug text-[#3C4953]"
-          }
-        >
-          {copy.sectionLead}
-        </p>
-        <p
-          className={
-            compact
-              ? "mt-1.5 text-center text-[7.5px] text-[#5C6973] lg:text-[8.5px]"
-              : "mt-1.5 text-center text-[8.5px] text-[#5C6973]"
-          }
-        >
-          {copy.tableCaption}
-        </p>
-        <table
-          className={
-            compact
-              ? "mt-1 w-full border-collapse text-[7.5px] text-[#243038] lg:text-[8.5px]"
-              : "mt-1 w-full border-collapse text-[8.5px] text-[#243038]"
-          }
-        >
+        <p className="mt-1 hidden text-[10px] leading-snug text-[#3C4953] sm:block">{copy.sectionLead}</p>
+        <p className="mt-1.5 text-center text-[9px] text-[#5C6973]">{copy.tableCaption}</p>
+        <table className="mt-1 w-full table-fixed border-collapse text-[9px] text-[#243038] sm:text-[10px]">
           <thead>
             <tr className="bg-[#F3F6F8]">
-              <th className="border border-[#D5DEE5] px-1 py-0.5 text-left font-semibold lg:px-1.5 lg:py-1">
+              <th className="border border-[#D5DEE5] px-1 py-1 text-left font-semibold break-words sm:px-1.5">
                 {copy.head[0]}
               </th>
-              <th className="w-[30%] border border-[#D5DEE5] px-1 py-0.5 text-left font-semibold lg:w-[72px] lg:px-1.5 lg:py-1">
+              <th className="w-[28%] border border-[#D5DEE5] px-1 py-1 text-left font-semibold sm:w-[34%] sm:px-1.5">
                 {copy.head[1]}
               </th>
             </tr>
@@ -199,8 +116,8 @@ export function DocumentSheet({
           <tbody>
             {previewRows.map((row) => (
               <tr key={row[0]}>
-                <td className="border border-[#D5DEE5] px-1 py-0.5 lg:px-1.5">{row[0]}</td>
-                <td className="border border-[#D5DEE5] px-1 py-0.5 tabular-nums lg:px-1.5">{row[1]}</td>
+                <td className="border border-[#D5DEE5] px-1 py-1 break-words sm:px-1.5">{row[0]}</td>
+                <td className="border border-[#D5DEE5] px-1 py-1 tabular-nums sm:px-1.5">{row[1]}</td>
               </tr>
             ))}
           </tbody>
