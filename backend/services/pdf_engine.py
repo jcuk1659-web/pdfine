@@ -693,11 +693,17 @@ def _extract_document(
         except TypeError:
             raw = page.get_text("dict", flags=flags)
         grid = _table_grid(page)
+        page_blocks: list[TextBlock] = []
         for block in raw.get("blocks") or []:
             if int(block.get("type", 0)) != 0:
                 continue
             for extracted in _blocks_from_dict(page, page_index, block, grid):
-                blocks.append(extracted)
+                page_blocks.append(extracted)
+        if _page_has_invisible_image_text(page):
+            sample = _sandwich_pixmap(page)
+            page_blocks = [_style_sandwich_block(page, item, sample) for item in page_blocks]
+            page_blocks = _merge_sandwich_lines(page_blocks)
+        blocks.extend(page_blocks)
     return blocks
 
 
@@ -2671,8 +2677,37 @@ def _replace_page_text(
     except (RuntimeError, ValueError):
         logger.debug("clean_contents пропущен", exc_info=True)
 
+    sandwich = _page_has_invisible_image_text(page)
+    if sandwich:
+        sample = _sandwich_pixmap(page)
+        styled = [_style_sandwich_block(page, block, sample) for block, _text in jobs]
+        jobs = [(block, text) for block, (_old, text) in zip(styled, jobs)]
+        jobs = _widen_sandwich_lines(page, jobs, fonts)
+
     if not exact_size:
         jobs = _place_page_jobs(page, jobs, fonts)
+
+    if sandwich:
+        # Visible letters live in the page image. The text layer is invisible,
+        # so glyph redaction alone leaves the source language on the picture.
+        jobs = [
+            (replace(block, cover_source=True, paint_bbox=block.paint_bbox or block.bbox), text)
+            for block, text in jobs
+        ]
+        rects = []
+        for block, _text in jobs:
+            source = replace(block, bbox=block.paint_bbox or block.bbox)
+            rect = _expanded_rect(source, page)
+            if rect is not None:
+                rects.append(rect)
+        if rects:
+            _redact_text(page, rects)
+        for block, _text in jobs:
+            _paint_sandwich_cover(page, block)
+        _register_fonts(page, fonts)
+        for block, text in jobs:
+            _draw_block(page, block, text, fonts, exact_size=exact_size, paint=False)
+        return
 
     if _page_is_full_image_scan(page):
         # Scan/image page: always bleach under every drawn line (drops English glyphs).
@@ -2884,6 +2919,226 @@ def _paint_background(page: pymupdf.Page, block: TextBlock) -> None:
         width=0,
         overlay=True,
     )
+
+
+def _page_has_invisible_image_text(page: pymupdf.Page) -> bool:
+    """True when a full-page picture holds the visible text and the text layer is hidden."""
+
+    if not _page_image_covers_page(page):
+        return False
+    try:
+        traces = page.get_texttrace()
+    except (RuntimeError, ValueError):
+        return False
+    if len(traces) < 2:
+        return False
+    invisible = sum(1 for item in traces if int(item.get("type") or 0) == 3)
+    return invisible >= max(2, int(len(traces) * 0.8))
+
+
+def _page_image_covers_page(page: pymupdf.Page) -> bool:
+    area = max(page.rect.width * page.rect.height, 1.0)
+    try:
+        infos = page.get_image_info()
+    except (RuntimeError, ValueError):
+        return False
+    for item in infos:
+        bbox = item.get("bbox")
+        if not bbox:
+            continue
+        rect = pymupdf.Rect(bbox) & page.rect
+        if rect.get_area() / area >= 0.7:
+            return True
+    return False
+
+
+def _sandwich_pixmap(page: pymupdf.Page) -> pymupdf.Pixmap:
+    """One page snapshot for every hidden-text block on that page."""
+
+    return page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False)
+
+
+def _style_sandwich_block(
+    page: pymupdf.Page,
+    block: TextBlock,
+    pixmap: pymupdf.Pixmap | None = None,
+) -> TextBlock:
+    """Take ink and paper colors from the picture. The hidden text layer is black."""
+
+    sample = pixmap if pixmap is not None else _sandwich_pixmap(page)
+    background = _sandwich_background(page, block.bbox, sample)
+    color = _sandwich_ink(page, block.bbox, background, sample)
+    return replace(
+        block,
+        color=color,
+        background=background,
+        cover_source=True,
+        paint_bbox=block.paint_bbox or block.bbox,
+    )
+
+
+def _sandwich_background(
+    page: pymupdf.Page,
+    bbox: tuple[float, float, float, float],
+    pixmap: pymupdf.Pixmap,
+) -> tuple[float, float, float]:
+    """Paper or plate color under hidden image text."""
+
+    rect = pymupdf.Rect(bbox) & page.rect
+    scale_x = pixmap.width / max(page.rect.width, 1.0)
+    scale_y = pixmap.height / max(page.rect.height, 1.0)
+    inside: list[tuple[int, int, int]] = []
+    outside: list[tuple[int, int, int]] = []
+    x0 = max(0, int((rect.x0 - 4) * scale_x))
+    y0 = max(0, int((rect.y0 - 4) * scale_y))
+    x1 = min(pixmap.width, int((rect.x1 + 4) * scale_x) + 1)
+    y1 = min(pixmap.height, int((rect.y1 + 4) * scale_y) + 1)
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            px = (x + 0.5) / scale_x
+            py = (y + 0.5) / scale_y
+            color = _pixel_rgb(pixmap, x, y)
+            if rect.x0 <= px <= rect.x1 and rect.y0 <= py <= rect.y1:
+                inside.append(color)
+            else:
+                outside.append(color)
+
+    def mode(colors: list[tuple[int, int, int]]) -> tuple[tuple[int, int, int] | None, float]:
+        if not colors:
+            return None, 0.0
+        ranked = Counter((r // 8 * 8, g // 8 * 8, b // 8 * 8) for r, g, b in colors).most_common(1)[0]
+        return ranked[0], ranked[1] / len(colors)
+
+    inside_mode, inside_share = mode(inside)
+    outside_mode, outside_share = mode(outside)
+    chosen = inside_mode or outside_mode or (248, 248, 248)
+    if (
+        outside_mode is not None
+        and inside_mode is not None
+        and outside_share >= 0.55
+        and sum(abs(left - right) for left, right in zip(outside_mode, inside_mode)) < 36
+    ):
+        chosen = outside_mode
+    elif inside_mode is not None and inside_share >= 0.42:
+        chosen = inside_mode
+    elif outside_mode is not None:
+        chosen = outside_mode
+    return (chosen[0] / 255, chosen[1] / 255, chosen[2] / 255)
+
+
+def _sandwich_ink(
+    page: pymupdf.Page,
+    bbox: tuple[float, float, float, float],
+    background: tuple[float, float, float],
+    pixmap: pymupdf.Pixmap,
+) -> tuple[float, float, float]:
+    """Visible letter color on the page image. Light text on a dark plate stays light."""
+
+    rect = pymupdf.Rect(bbox) & page.rect
+    scale_x = pixmap.width / max(page.rect.width, 1.0)
+    scale_y = pixmap.height / max(page.rect.height, 1.0)
+    paper = tuple(int(channel * 255) for channel in background)
+    ink: list[tuple[int, int, int]] = []
+    x0 = max(0, int(rect.x0 * scale_x))
+    y0 = max(0, int(rect.y0 * scale_y))
+    x1 = min(pixmap.width, int(rect.x1 * scale_x) + 1)
+    y1 = min(pixmap.height, int(rect.y1 * scale_y) + 1)
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            pixel = _pixel_rgb(pixmap, x, y)
+            if sum(abs(left - right) for left, right in zip(pixel, paper)) >= 48:
+                ink.append(pixel)
+    paper_lum = 0.299 * background[0] + 0.587 * background[1] + 0.114 * background[2]
+    if len(ink) < 8:
+        return (0.96, 0.96, 0.96) if paper_lum < 0.45 else (0.08, 0.09, 0.12)
+    # Average ink includes pale edges and washes the letters out. Keep the
+    # stroke itself: darkest pixels on light paper, lightest on a dark plate.
+    ink.sort(key=lambda pixel: 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2])
+    keep = max(8, len(ink) // 4)
+    chosen = ink[:keep] if paper_lum >= 0.55 else ink[-keep:]
+    red = sum(pixel[0] for pixel in chosen) / len(chosen) / 255
+    green = sum(pixel[1] for pixel in chosen) / len(chosen) / 255
+    blue = sum(pixel[2] for pixel in chosen) / len(chosen) / 255
+    return (red, green, blue)
+
+
+def _merge_sandwich_lines(blocks: list[TextBlock]) -> list[TextBlock]:
+    """Join wrapped paragraph lines so a long translation can keep a readable size."""
+
+    if len(blocks) < 2:
+        return blocks
+    ordered = sorted(blocks, key=lambda block: (block.bbox[1], block.bbox[0]))
+    merged: list[TextBlock] = []
+    current = ordered[0]
+    for nxt in ordered[1:]:
+        gap = nxt.bbox[1] - current.bbox[3]
+        same_paragraph = (
+            abs(nxt.bbox[0] - current.bbox[0]) <= 6
+            and abs(nxt.font_size - current.font_size) <= 1.6
+            and -1.5 <= gap <= max(4.0, current.font_size * 0.45)
+            and current.bbox[2] - current.bbox[0] >= 180
+            and nxt.bbox[2] - nxt.bbox[0] >= 120
+        )
+        if same_paragraph:
+            current = replace(
+                current,
+                bbox=(
+                    min(current.bbox[0], nxt.bbox[0]),
+                    current.bbox[1],
+                    max(current.bbox[2], nxt.bbox[2]),
+                    nxt.bbox[3],
+                ),
+                text=f"{current.text.rstrip()} {nxt.text.lstrip()}",
+                single_line=False,
+                paint_bbox=None,
+            )
+            continue
+        merged.append(current)
+        current = nxt
+    merged.append(current)
+    return merged
+
+
+def _widen_sandwich_lines(
+    page: pymupdf.Page,
+    jobs: list[tuple[TextBlock, str]],
+    fonts: _FontAssets,
+) -> list[tuple[TextBlock, str]]:
+    """Give a long translation free space to the right, without entering the next column."""
+
+    blocks = [block for block, _text in jobs]
+    widened: list[tuple[TextBlock, str]] = []
+    for block, text in jobs:
+        width = block.bbox[2] - block.bbox[0]
+        font = fonts.bold if block.bold else fonts.regular
+        needed = font.text_length(text, block.font_size if block.font_size > 0 else 11.0)
+        if not block.single_line or width < 160 or needed <= width + 2:
+            widened.append((block, text))
+            continue
+        right = page.rect.x1 - 28.0
+        for other in blocks:
+            if other is block:
+                continue
+            same_band = other.bbox[1] < block.bbox[3] - 1 and other.bbox[3] > block.bbox[1] + 1
+            if same_band and other.bbox[0] >= block.bbox[2] - 1:
+                right = min(right, other.bbox[0] - 6.0)
+        if right > block.bbox[2] + 8.0:
+            block = replace(block, bbox=(block.bbox[0], block.bbox[1], right, block.bbox[3]))
+        widened.append((block, text))
+    return widened
+
+
+def _paint_sandwich_cover(page: pymupdf.Page, block: TextBlock) -> None:
+    """Cover picture glyphs. A vector plate paints above the page image."""
+
+    if block.background is None:
+        return
+    glyph = pymupdf.Rect(block.paint_bbox or block.bbox)
+    cover = pymupdf.Rect(glyph.x0 - 1.6, glyph.y0 - 1.3, glyph.x1 + 1.7, glyph.y1 + 1.4) & page.rect
+    if cover.is_empty or cover.width < 1 or cover.height < 1:
+        return
+    fill = block.background
+    page.draw_rect(cover, color=fill, fill=fill, width=0, overlay=True)
 
 
 def _page_is_full_image_scan(page: pymupdf.Page) -> bool:
