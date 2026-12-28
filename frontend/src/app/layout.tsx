@@ -31,6 +31,13 @@ export const metadata: Metadata = {
     description:
       "Загрузите документ и получите перевод с таблицами и схемами на месте. Первые страницы бесплатно.",
   },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48", type: "image/x-icon" },
+      { url: "/favicon-120.png", sizes: "120x120", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   robots: {
     index: true,
     follow: true,
