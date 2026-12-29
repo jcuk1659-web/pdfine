@@ -348,7 +348,8 @@ def render_page_previews(
         for page_index in indices:
             if page_index < 0 or page_index >= document.page_count:
                 continue
-            pixmap = document[page_index].get_pixmap(matrix=matrix, alpha=False)
+            page = document[page_index]
+            pixmap = page.get_pixmap(matrix=_capped_matrix(page, scale), alpha=False)
             dest = out / f"page-{page_index + 1}.png"
             pixmap.save(str(dest))
             written.append(dest)
@@ -404,14 +405,15 @@ def render_layout_previews(
                 except (RuntimeError, ValueError):
                     logger.debug("clean_contents пропущен", exc_info=True)
                 _redact_text(page, rects)
-            pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            page_scale = _capped_scale(page, scale)
+            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(page_scale, page_scale), alpha=False)
             paper = _page_background_rgb(page)
             # Image / OCR glyphs survive redaction (images=NONE). Bleach those
             # boxes on the PNG so the editor overlay is not double English.
             for block in parsed:
                 if block.page_index != page_index:
                     continue
-                _bleach_pixmap_rect(pixmap, block.bbox, scale, fill=paper)
+                _bleach_pixmap_rect(pixmap, block.bbox, page_scale, fill=paper)
             dest = out / f"page-{page_index + 1}.png"
             pixmap.save(str(dest))
             written.append(dest)
@@ -577,7 +579,8 @@ def rebuild_pdf(
     ]
     jobs: list[tuple[TextBlock, str]] = []
     for item in parsed:
-        prepared = _sanitize_pdf_text(item.translation or item.text)
+        chosen = item.translation if item.translation.strip() else item.text
+        prepared = _sanitize_pdf_text(chosen)
         if not prepared.strip():
             continue
         block = item.to_text_block()
@@ -834,7 +837,7 @@ def _ocr_image_text_blocks(
             textpage = page.get_textpage_ocr(
                 flags=0,
                 language=tess_lang,
-                dpi=280,
+                dpi=_capped_dpi(page, 280),
                 full=True,
             )
             raw = page.get_text("dict", flags=flags, sort=True, textpage=textpage)
@@ -891,7 +894,7 @@ def _ocr_top_banner_blocks(
     if has_large:
         return []
     try:
-        pixmap = page.get_pixmap(clip=band, matrix=pymupdf.Matrix(3, 3), alpha=False)
+        pixmap = page.get_pixmap(clip=band, matrix=_capped_matrix(page, 3), alpha=False)
     except (RuntimeError, ValueError):
         return []
     temp = pymupdf.open()
@@ -904,7 +907,7 @@ def _ocr_top_banner_blocks(
             textpage = scratch.get_textpage_ocr(
                 flags=0,
                 language=tess_lang,
-                dpi=320,
+                dpi=_capped_dpi(scratch, 320),
                 full=True,
             )
             raw = scratch.get_text("dict", sort=True, textpage=textpage)
@@ -1481,6 +1484,126 @@ def _needs_translation(text: str) -> bool:
     return True
 
 
+_NON_RU_CYRILLIC = frozenset("іїєґІЇЄҐәғқңөұүһӘҒҚҢӨҰҮҺўЎ")
+_BLANK_RE = re.compile(r"_{3,}|\.{5,}|…{2,}")
+_EN_RUN_RE = re.compile(r"\b(?:[A-Za-z]{3,}[\s,;:]+(?:and\s+|or\s+|of\s+|the\s+|to\s+|for\s+|in\s+|on\s+)?){3,}[A-Za-z]{3,}\b")
+_MAX_RENDER_SIDE = 2400
+
+
+def _capped_scale(page: pymupdf.Page, desired: float) -> float:
+    """Keep pixmaps inside a side limit so a huge scan cannot exhaust RAM."""
+
+    long_side = max(float(page.rect.width), float(page.rect.height), 1.0)
+    if long_side * desired <= _MAX_RENDER_SIDE:
+        return desired
+    return max(0.35, _MAX_RENDER_SIDE / long_side)
+
+
+def _capped_matrix(page: pymupdf.Page, desired: float) -> pymupdf.Matrix:
+    scale = _capped_scale(page, desired)
+    return pymupdf.Matrix(scale, scale)
+
+
+def _capped_dpi(page: pymupdf.Page, desired: int) -> int:
+    long_pt = max(float(page.rect.width), float(page.rect.height), 1.0)
+    max_dpi = int(_MAX_RENDER_SIDE * 72 / long_pt)
+    if max_dpi <= 0:
+        return desired
+    return max(36, min(desired, max_dpi))
+
+
+def _letter_counts(text: str) -> tuple[int, int, int]:
+    cyrillic = latin = cjk = 0
+    for char in text:
+        if "\u0400" <= char <= "\u04ff":
+            cyrillic += 1
+        elif "\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff":
+            cjk += 1
+        elif char.isascii() and char.isalpha():
+            latin += 1
+    return cyrillic, latin, cjk
+
+
+def _already_in_target(text: str, target_lang: str, source_lang: str = "auto") -> bool:
+    """True when the fragment is already written in the target language."""
+
+    target = (target_lang or "ru").lower()
+    source = (source_lang or "auto").lower()
+    cyrillic, latin, cjk = _letter_counts(text)
+    if target == "ru":
+        if source in {"uk", "kk", "be"}:
+            return False
+        if any(char in _NON_RU_CYRILLIC for char in text):
+            return False
+        return cyrillic >= 2 and cyrillic >= latin and cjk == 0
+    if source == target and source not in {"", "auto"}:
+        if target in {"zh", "ja"}:
+            return cjk >= 2 and cjk >= latin and cyrillic == 0
+        return latin >= 4 and latin > cyrillic and cjk == 0
+    return False
+
+
+def _unreadable_source(text: str) -> bool:
+    """True when the extracted text is garbage and must not be sent to the model."""
+
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if "\ufffd" in stripped:
+        return True
+    if re.search(r"(.)\1{9,}", stripped):
+        return True
+    controls = sum(1 for char in stripped if ord(char) < 32 and char not in "\n\t")
+    return controls >= 2
+
+
+def _digit_groups(text: str) -> list[str]:
+    compact = re.sub(r"(?<=\d)[\s\u00A0\u202F\u2009](?=\d)", "", text or "")
+    return re.findall(r"\d+", compact)
+
+
+def _numbers_preserved(source: str, translated: str, target_lang: str, source_lang: str = "auto") -> bool:
+    """Reject changed amounts. English ordinals such as 19th may become XIX."""
+
+    src = Counter(_digit_groups(source))
+    dst = Counter(_digit_groups(translated))
+    if _already_in_target(source, target_lang, source_lang):
+        return src == dst
+    ordinals = set(re.findall(r"\d+(?=(?:st|nd|rd|th)\b)", source, flags=re.IGNORECASE))
+    for number, count in dst.items():
+        if len(number) >= 2 and count > src[number]:
+            return False
+    for number, count in src.items():
+        if dst[number] >= count:
+            continue
+        if len(number) <= 1:
+            continue
+        if number in ordinals and len(number) <= 2:
+            continue
+        return False
+    return True
+
+
+def _blanks_filled(source: str, translated: str) -> bool:
+    if not _BLANK_RE.search(source):
+        return False
+    if _BLANK_RE.search(translated):
+        return False
+    source_letters = sum(1 for char in source if char.isalpha())
+    translated_letters = sum(1 for char in translated if char.isalpha())
+    return translated_letters > source_letters + 2
+
+
+def _leftover_english(source: str, translated: str, target_lang: str) -> bool:
+    if (target_lang or "").lower() != "ru":
+        return False
+    if _has_cyrillic(source) or _has_cjk(source):
+        return False
+    if not _has_cyrillic(translated):
+        return False
+    return bool(_EN_RUN_RE.search(translated))
+
+
 def _equivalent(left: str, right: str) -> bool:
     def normalize(value: str) -> str:
         return " ".join(unicodedata.normalize("NFC", value).split())
@@ -1659,12 +1782,17 @@ def _bind_tokens(text: str) -> str:
     return text
 
 
-def _ensure_source_numbers(source: str, translated: str) -> str:
-    """Reject translations that drop digits or collapse the line.
+def _ensure_source_numbers(
+    source: str,
+    translated: str,
+    target_lang: str = "ru",
+    source_lang: str = "auto",
+) -> str:
+    """Reject translations that change digits, fill blanks, or collapse the line.
 
-    When the model already produced real Cyrillic, keep it: rolling back to the
-    English source for a missing alloy code (EF-T6, DRX, …) leaves whole
-    academic paragraphs untranslated under Russian headings.
+    A changed date, amount or percentage is worse than an untranslated line.
+    English ordinals such as 19th may become XIX; every other number of two or
+    more digits must survive, and the model must not invent a new one.
     """
 
     src = source.strip()
@@ -1674,17 +1802,12 @@ def _ensure_source_numbers(source: str, translated: str) -> str:
 
     keep_cyrillic = _has_cyrillic(dst) and not _equivalent(src, dst)
 
-    numbers = re.findall(r"\d+", src)
-    missing = [number for number in numbers if number not in dst]
-    if missing:
-        logger.warning(
-            "В переводе пропали числа %s из «%s»%s",
-            missing,
-            src[:80],
-            "; оставляю русский перевод" if keep_cyrillic else "; оставляю исходник",
-        )
-        if not keep_cyrillic:
-            return source
+    if not _numbers_preserved(src, dst, target_lang, source_lang):
+        logger.warning("В переводе изменились числа, оставляю исходник: «%s»", src[:80])
+        return source
+    if _blanks_filled(src, dst):
+        logger.warning("В переводе заполнены пустые поля, оставляю исходник: «%s»", src[:80])
+        return source
 
     # Product brands / codes should survive; ordinary English words must not
     # block a good translation ("page-order" is not a brand).
@@ -1918,7 +2041,7 @@ def _prepare_translated_text(
         source,
         _sanitize_pdf_text(_keep_marker(source, candidate)),
     )
-    prepared = _ensure_source_numbers(source, prepared)
+    prepared = _ensure_source_numbers(source, prepared, target_lang)
     return _apply_ru_banner_glossary(source, prepared, target_lang)
 
 
@@ -1932,7 +2055,13 @@ def _translated_jobs(
     model: str,
     profile: str = "general",
 ) -> tuple[list[tuple[TextBlock, str]], dict[int, str]]:
-    selected = [block for block in blocks if _needs_translation(block.text)]
+    selected = [
+        block
+        for block in blocks
+        if _needs_translation(block.text)
+        and not _already_in_target(block.text, target_lang, source_lang)
+        and not _unreadable_source(block.text)
+    ]
     translations: dict[int, str] = {id(block): block.text for block in blocks}
     if not selected:
         return [], translations
@@ -2025,6 +2154,34 @@ def _translated_jobs(
                         if key in single and single[key].strip():
                             translated_map[key] = single[key]
 
+            leftover: dict[str, str] = {}
+            for index, block in enumerate(page_blocks):
+                key = str(index)
+                candidate = (translated_map.get(key) or "").strip()
+                prepared = _prepare_translated_text(block.text, candidate, target_lang)
+                if _leftover_english(block.text, prepared, target_lang):
+                    leftover[key] = block.text
+            if leftover:
+                logger.warning(
+                    "На странице %s остался английский текст: %s фрагм., повторяю",
+                    page_index + 1,
+                    len(leftover),
+                )
+                for key, source_text in leftover.items():
+                    single = translator.translate_page(
+                        {key: source_text},
+                        page_number=page_index + 1,
+                        source_lang="en" if retry_source == "auto" else retry_source,
+                        target_lang=target_lang,
+                        profile=profile,
+                    )
+                    retry = (single.get(key) or "").strip()
+                    if not retry:
+                        continue
+                    prepared_retry = _prepare_translated_text(source_text, retry, target_lang)
+                    if not _leftover_english(source_text, prepared_retry, target_lang):
+                        translated_map[key] = retry
+
             for index, block in enumerate(page_blocks):
                 candidate = translated_map.get(str(index), "")
                 if not candidate.strip():
@@ -2034,6 +2191,12 @@ def _translated_jobs(
                     )
                     continue
                 prepared = _prepare_translated_text(block.text, candidate, target_lang)
+                if not prepared.strip():
+                    logger.warning(
+                        "Перевод на странице %s стёрся, исходный текст оставлен",
+                        block.page_index + 1,
+                    )
+                    continue
                 translations[id(block)] = prepared
                 if _expects_cyrillic_ru(block.text, target_lang) and (
                     not _has_cyrillic(prepared) or _equivalent(block.text, prepared)
@@ -2287,6 +2450,10 @@ def _chat_payload(
             'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
             'Example: "Order date: 12 March 2024" -> "Дата заказа: 12 марта 2024". '
             'Example: "INVOICE" -> "СЧЁТ". '
+            "If a value is already in the target language, return it unchanged. "
+            "Do not correct, complete, or rewrite it. Never change dates, amounts, percentages, "
+            "addresses, emails or identifiers. Never fill blank lines, underscores or empty form fields. "
+            "If the source is unreadable garbage, return the source unchanged and do not invent a document. "
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     else:
@@ -2306,6 +2473,10 @@ def _chat_payload(
             'Example: "Customer: Acme Trading Co." -> "Заказчик: Acme Trading Co.". '
             'Example: "Order date: 12 March 2024" -> "Дата заказа: 12 марта 2024". '
             'Example: "INVOICE" -> "СЧЁТ". '
+            "If a value is already in the target language, return it unchanged. "
+            "Do not correct, complete, or rewrite it. Never change dates, amounts, percentages, "
+            "addresses, emails or identifiers. Never fill blank lines, underscores or empty form fields. "
+            "If the source is unreadable garbage, return the source unchanged and do not invent a document. "
             f"Keep numbers, SKUs, URLs, units and symbols such as ≤ ≥ ± attached to the words they qualify.{hint}"
         )
     user = json.dumps(fragments, ensure_ascii=False, separators=(",", ":"))
@@ -3504,7 +3675,7 @@ def _bleach_ocr_bitmaps(
     if not ocr_jobs:
         return
     # 3x keeps the rebuilt page sharper than 2x (less "мыло").
-    scale = 3.0
+    scale = _capped_scale(page, 3.0)
     mat = pymupdf.Matrix(scale, scale)
     paper = _page_background_rgb(page)
     try:

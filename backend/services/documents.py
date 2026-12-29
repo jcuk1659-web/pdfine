@@ -152,7 +152,7 @@ async def translate_for_user(
             profile=profile_name,
             source_lang=resolved_source,
             target_lang=resolved_target,
-            status="ready",
+            status="translating",
             charged_pages=charged,
             job_pages_json=json.dumps(selected),
             error_message="",
@@ -180,8 +180,16 @@ async def translate_for_user(
                 profile=profile_name,
                 page_indices=set(first_batch),
             )
-        except Exception:
+        except Exception as exc:
             await refund_pages(session, user, charged)
+            document.status = "failed"
+            document.charged_pages = 0
+            document.error_message = (
+                str(exc)
+                if isinstance(exc, (PdfEngineError, DocumentError))
+                else "Не удалось перевести файл. Страницы вернулись на баланс."
+            )[:512]
+            await session.commit()
             raise
 
         await asyncio.to_thread(
@@ -314,7 +322,36 @@ async def resume_unfinished_translations(settings: Settings | None = None) -> No
         result = await session.execute(select(Document).where(Document.status == "translating"))
         documents = list(result.scalars())
     for document in documents:
+        if document.translated_pages <= 0 or not document.result_pdf_path:
+            continue
         schedule_finish_translation(document.id, document.user_id, settings)
+    await fail_interrupted_uploads(settings)
+
+
+async def fail_interrupted_uploads(settings: Settings | None = None) -> None:
+    """Mark uploads killed before the first page and return their pages."""
+
+    settings = settings or get_settings()
+    async with session_factory()() as session:
+        result = await session.execute(
+            select(Document).where(
+                Document.translated_pages == 0,
+                Document.status != "failed",
+            )
+        )
+        documents = list(result.scalars())
+        for document in documents:
+            if document.result_pdf_path:
+                continue
+            user = await session.get(User, document.user_id)
+            charged = int(document.charged_pages or 0)
+            if user is not None and charged > 0:
+                await refund_pages(session, user, charged)
+            document.charged_pages = 0
+            document.status = "failed"
+            document.error_message = "Перевод прервался. Страницы вернулись на баланс. Загрузите файл ещё раз."
+        if documents:
+            await session.commit()
 
 
 async def continue_document(
