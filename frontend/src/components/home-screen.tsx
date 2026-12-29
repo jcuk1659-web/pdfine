@@ -151,7 +151,7 @@ export function HomeScreen() {
   }
 
   return (
-    <main className="relative min-h-screen overflow-x-hidden bg-[#F8F9FA] px-3 py-5 sm:px-6 sm:py-8">
+    <main className="relative min-h-screen overflow-x-hidden bg-[#F8F9FA] px-3 py-4 sm:px-6 sm:py-8">
       <div className="mx-auto flex w-full max-w-[1180px] items-center justify-between gap-3">
         <a href="#upload" className="text-lg font-extrabold tracking-tight text-[#1B242C]">
           pdfine
@@ -212,7 +212,7 @@ export function HomeScreen() {
         </nav>
       ) : null}
 
-      <header className="mx-auto mt-3 flex w-full max-w-[720px] flex-col items-center text-center sm:mt-4">
+      <header className="mx-auto mt-2 flex w-full max-w-[720px] flex-col items-center text-center sm:mt-4">
         <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:gap-2.5">
           <LanguageMenu
             label="Язык оригинала"
@@ -246,7 +246,7 @@ export function HomeScreen() {
         </p>
       </header>
 
-      <ul className="mx-auto mt-4 grid w-full max-w-[1180px] grid-cols-2 gap-2 sm:mt-5 sm:grid-cols-4 sm:gap-3">
+      <ul className="mx-auto mt-3 grid w-full max-w-[1180px] grid-cols-2 gap-1.5 sm:mt-5 sm:grid-cols-4 sm:gap-3">
         {FEATURES.map((item) => (
           <li
             key={item}
@@ -260,8 +260,8 @@ export function HomeScreen() {
         ))}
       </ul>
 
-      {/* На телефоне примеры друг под другом. С md — рядом. С xl — три ровные колонки. */}
-      <section className="mx-auto mt-5 flex w-full max-w-[1180px] flex-col gap-4 sm:mt-6 sm:gap-5 xl:grid xl:grid-cols-[minmax(0,1fr)_340px_minmax(0,1fr)] xl:items-stretch xl:gap-5">
+      {/* На телефоне сначала перевод, затем оригинал. С md — рядом. С xl — три ровные колонки. */}
+      <section className="mx-auto mt-3 flex w-full max-w-[1180px] flex-col gap-3 sm:mt-6 sm:gap-5 xl:grid xl:grid-cols-[minmax(0,1fr)_340px_minmax(0,1fr)] xl:items-stretch xl:gap-5">
         <div className="order-1 mx-auto w-full max-w-[420px] xl:order-2 xl:max-w-none xl:pt-7" ref={uploadRef} id="upload">
           <div className="w-full rounded-[24px] bg-white p-3.5 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:rounded-[28px] sm:p-5">
             <div
@@ -278,8 +278,8 @@ export function HomeScreen() {
               }}
               className={
                 dragOver
-                  ? "rounded-2xl border-2 border-dashed border-[#18757E] bg-[#F3FAFA] px-3 py-6 text-center sm:px-4 sm:py-8"
-                  : "rounded-2xl border-2 border-dashed border-[#D5DEE6] bg-[#FBFCFD] px-3 py-6 text-center sm:px-4 sm:py-8"
+                  ? "rounded-2xl border-2 border-dashed border-[#18757E] bg-[#F3FAFA] px-3 py-4 text-center sm:px-4 sm:py-8"
+                  : "rounded-2xl border-2 border-dashed border-[#D5DEE6] bg-[#FBFCFD] px-3 py-4 text-center sm:px-4 sm:py-8"
               }
             >
               <div className="mx-auto grid size-11 place-items-center rounded-full bg-[#E7F3F4] text-[#18757E] sm:size-12">
@@ -349,8 +349,8 @@ export function HomeScreen() {
         </div>
 
         <div className="order-2 grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 md:gap-3 xl:contents">
-          <DocumentSheet locale="zh" caption="До (CN)" compact className="xl:order-1" />
-          <DocumentSheet locale="ru" caption="После (RU)" compact className="xl:order-3" />
+          <DocumentSheet locale="ru" caption="После (RU)" compact className="order-1 md:order-2 xl:order-3" />
+          <DocumentSheet locale="zh" caption="До (CN)" compact className="order-2 md:order-1 xl:order-1" />
         </div>
       </section>
 

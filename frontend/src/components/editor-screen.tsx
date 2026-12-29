@@ -22,6 +22,7 @@ import {
   ApiError,
   apiPath,
   continueTranslation,
+  createPayment,
   downloadPdf,
   loadConfig,
   loadDocument,
@@ -467,6 +468,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
   const [pricingOpen, setPricingOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
 
@@ -590,13 +592,6 @@ export function EditorScreen({ documentId }: { documentId: string }) {
     if (document.translated_pages < document.total_pages) reachGoal("paywall_view");
   }, [document?.status, document?.translated_pages, document?.total_pages]);
 
-  useEffect(() => {
-    if (!document || document.status === "translating") return;
-    if (document.translated_pages >= document.total_pages) return;
-    if ((user?.pages_balance ?? 0) > 0) return;
-    setPricingOpen(true);
-  }, [document?.status, document?.translated_pages, document?.total_pages, user?.pages_balance]);
-
   const metric = document?.pages.find((item) => item.page === page);
   const original = document?.original_previews.find((item) => item.page === page);
   const layout = document?.layout_previews?.find((item) => item.page === page);
@@ -680,6 +675,32 @@ export function EditorScreen({ documentId }: { documentId: string }) {
     return true;
   }
 
+  async function openNeededCheckout() {
+    if (!document || paying) return;
+    const balance = user?.pages_balance ?? document.pages_balance ?? 0;
+    const need = pagesToBuy(document.total_pages - document.translated_pages, balance);
+    if (need <= 0) {
+      void continuePaidPages();
+      return;
+    }
+    const offer = estimatePrice(need);
+    setPaying(true);
+    setError("");
+    reachGoal("buy_click");
+    try {
+      const created = await createPayment(
+        offer.packId,
+        offer.packCount,
+        `/editor/${documentId}`,
+        balance,
+      );
+      window.location.href = created.confirmation_url;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось открыть оплату.");
+      setPaying(false);
+    }
+  }
+
   async function continuePaidPages() {
     if (!document) return;
     setBusy(true);
@@ -702,7 +723,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
       }
     } catch (err) {
       const apiError = err instanceof ApiError ? err : null;
-      if (apiError?.status === 402) setPricingOpen(true);
+      if (apiError?.status === 402) void openNeededCheckout();
       setError(apiError?.message || "Не удалось продолжить перевод.");
     } finally {
       setBusy(false);
@@ -807,14 +828,26 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                   {busy ? "Переводим…" : "Перевести остальное"}
                 </Button>
               ) : (
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setPricingOpen(true)}
-                  className="h-11 shrink-0 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white hover:bg-[#14656d]"
-                >
-                  {buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)}
-                </Button>
+                <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">
+                  <Button
+                    type="button"
+                    disabled={busy || paying}
+                    onClick={() => void openNeededCheckout()}
+                    className="h-11 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white hover:bg-[#14656d]"
+                  >
+                    {paying
+                      ? "Открываю оплату…"
+                      : buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)}
+                  </Button>
+                  <button
+                    type="button"
+                    disabled={paying}
+                    onClick={() => setPricingOpen(true)}
+                    className="text-center text-sm font-medium text-[#18757E] sm:text-right"
+                  >
+                    Другие пакеты
+                  </button>
+                </div>
               )}
             </div>
           ) : null}
@@ -881,29 +914,43 @@ export function EditorScreen({ documentId }: { documentId: string }) {
 
             <Button
               type="button"
-              disabled={busy || document.status === "translating"}
+              disabled={busy || paying || document.status === "translating"}
               onClick={() => {
                 if (document.translated_pages < document.total_pages) {
                   if ((user?.pages_balance ?? 0) > 0) {
                     void continuePaidPages();
                     return;
                   }
-                  setPricingOpen(true);
+                  void openNeededCheckout();
                   return;
                 }
                 void rebuildAndDownload();
               }}
               className="mt-4 h-12 w-full rounded-xl bg-[#18757E] text-base font-semibold text-white hover:bg-[#14656d]"
             >
-              {busy || document.status === "translating" ? <Loader2 className="animate-spin" /> : null}
+              {busy || paying || document.status === "translating" ? <Loader2 className="animate-spin" /> : null}
               {document.status === "translating"
                 ? "Допереводим остальные страницы…"
-                : document.translated_pages < document.total_pages
-                  ? (user?.pages_balance ?? 0) > 0
-                    ? "Перевести остальное"
-                    : buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)
-                  : "Пересобрать и скачать PDF"}
+                : paying
+                  ? "Открываю оплату…"
+                  : document.translated_pages < document.total_pages
+                    ? (user?.pages_balance ?? 0) > 0
+                      ? "Перевести остальное"
+                      : buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)
+                    : "Пересобрать и скачать PDF"}
             </Button>
+            {document.status !== "translating" &&
+            document.translated_pages < document.total_pages &&
+            (user?.pages_balance ?? 0) <= 0 ? (
+              <button
+                type="button"
+                disabled={paying}
+                onClick={() => setPricingOpen(true)}
+                className="mt-3 w-full text-center text-sm font-medium text-[#18757E]"
+              >
+                Другие пакеты
+              </button>
+            ) : null}
           </section>
         </>
       ) : null}
