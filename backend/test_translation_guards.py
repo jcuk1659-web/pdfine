@@ -72,6 +72,23 @@ def main() -> None:
     _check("leftover english detected", _leftover_english(english, partial, "ru"))
     _check("garbage skipped", _unreadable_source("XXXXXXXXXX" + "\x01\x02" + "abc"))
     _check("ukrainian not treated as russian", not _already_in_target("Це договір про оплату", "ru"))
+
+    years = "The service term is 3 years from signature."
+    _check(
+        "changed single digit rejected",
+        _prepare_translated_text(years, "Срок обслуживания составляет 1 год с подписания.", "ru") == years,
+    )
+    _check(
+        "kept single digit accepted",
+        "3" in _prepare_translated_text(years, "Срок обслуживания составляет 3 года с подписания.", "ru"),
+    )
+    term = "Term 1"
+    _check(
+        "worded single digit kept",
+        "триместр" in _prepare_translated_text(term, "Первый триместр", "ru").lower(),
+    )
+    mixed = "Согласно договору From the Recipient the payment is due."
+    _check("mixed line still translated", not _already_in_target(mixed, "ru"))
     print("all guards passed")
 
 

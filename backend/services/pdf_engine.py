@@ -1535,7 +1535,10 @@ def _already_in_target(text: str, target_lang: str, source_lang: str = "auto") -
             return False
         if any(char in _NON_RU_CYRILLIC for char in text):
             return False
-        return cyrillic >= 2 and cyrillic >= latin and cjk == 0
+        if cyrillic >= 2 and cyrillic >= latin and cjk == 0:
+            # A Russian line with a real English phrase still needs translation.
+            return len(re.findall(r"[A-Za-z]{3,}", text)) < 3
+        return False
     if source == target and source not in {"", "auto"}:
         if target in {"zh", "ja"}:
             return cjk >= 2 and cjk >= latin and cyrillic == 0
@@ -1567,7 +1570,7 @@ def _numbers_preserved(source: str, translated: str, target_lang: str, source_la
 
     src = Counter(_digit_groups(source))
     dst = Counter(_digit_groups(translated))
-    if _already_in_target(source, target_lang, source_lang):
+    if _already_in_target(source, target_lang, source_lang) or _has_cyrillic(source):
         return src == dst
     ordinals = set(re.findall(r"\d+(?=(?:st|nd|rd|th)\b)", source, flags=re.IGNORECASE))
     for number, count in dst.items():
@@ -1576,9 +1579,10 @@ def _numbers_preserved(source: str, translated: str, target_lang: str, source_la
     for number, count in src.items():
         if dst[number] >= count:
             continue
-        if len(number) <= 1:
-            continue
         if number in ordinals and len(number) <= 2:
+            continue
+        # "Term 1" may become "Первый триместр". A new digit means the amount changed.
+        if len(number) == 1 and not any(char.isdigit() for char in translated):
             continue
         return False
     return True
@@ -1819,7 +1823,7 @@ def _ensure_source_numbers(
                 src[:80],
                 "; оставляю русский перевод" if keep_cyrillic else "; оставляю исходник",
             )
-            if not keep_cyrillic:
+            if _has_cyrillic(src) or not keep_cyrillic:
                 return source
 
     # Short table labels (Mg, Al, Bal) must not trip the length floor.
@@ -3165,7 +3169,7 @@ def _page_image_covers_page(page: pymupdf.Page) -> bool:
 def _sandwich_pixmap(page: pymupdf.Page) -> pymupdf.Pixmap:
     """One page snapshot for every hidden-text block on that page."""
 
-    return page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False)
+    return page.get_pixmap(matrix=_capped_matrix(page, 1.5), alpha=False)
 
 
 def _style_sandwich_block(
