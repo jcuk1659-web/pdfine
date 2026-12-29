@@ -1509,7 +1509,8 @@ def _capped_dpi(page: pymupdf.Page, desired: int) -> int:
     max_dpi = int(_MAX_RENDER_SIDE * 72 / long_pt)
     if max_dpi <= 0:
         return desired
-    return max(36, min(desired, max_dpi))
+    # Tesseract ignores requests below 70 dpi and renders anyway.
+    return max(70, min(desired, max(70, max_dpi)))
 
 
 def _letter_counts(text: str) -> tuple[int, int, int]:
