@@ -116,7 +116,7 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
         await message.answer(
             "Пришлите PDF — переведу доступные страницы с вашего баланса "
             f"(сейчас {user.pages_balance}, новым пользователям даём "
-            f"{settings.guest_free_pages} бесплатные).\n"
+            f"{settings.guest_free_pages} бесплатные страницы).\n"
             "После перевода пришлю файл и ссылку на веб-редактор."
         )
 

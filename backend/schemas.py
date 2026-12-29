@@ -36,7 +36,7 @@ class PageMetricOut(BaseModel):
 class PublicConfigOut(BaseModel):
     telegram_bot_username: str = ""
     telegram_bonus_pages: int = 2
-    guest_free_pages: int = 5
+    guest_free_pages: int = 2
     payments_enabled: bool = False
 
 

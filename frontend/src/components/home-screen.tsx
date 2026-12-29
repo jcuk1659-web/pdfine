@@ -113,7 +113,7 @@ export function HomeScreen() {
   }, []);
 
   const target = TARGET_LANGUAGES.find((item) => item.code === targetLang) ?? TARGET_LANGUAGES[0];
-  const freePages = config?.guest_free_pages ?? 5;
+  const freePages = config?.guest_free_pages ?? 2;
   const starter = PAGE_PACKAGES[0];
   async function sendFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
