@@ -83,32 +83,32 @@ export function DocumentSheet({
         {caption}
       </figcaption>
       <article
-        className="flex min-h-0 flex-1 flex-col rounded-[18px] bg-white p-2.5 shadow-[0_12px_32px_rgba(27,36,44,0.07)] ring-1 ring-black/[0.04] sm:rounded-[22px] sm:p-3.5"
+        className="flex min-h-0 flex-1 flex-col rounded-[18px] bg-white p-3.5 shadow-[0_12px_32px_rgba(27,36,44,0.07)] ring-1 ring-black/[0.04] md:rounded-[22px] md:p-3"
         style={{ fontFamily: copy.font }}
       >
-        <header className="mb-2 flex flex-col gap-0.5 border-b border-[#E6EBEF] pb-1.5 text-[9px] leading-snug text-[#8B97A2] sm:flex-row sm:items-start sm:justify-between sm:gap-3 sm:text-[10px]">
+        <header className="mb-2 flex flex-col gap-0.5 border-b border-[#E6EBEF] pb-1.5 text-[11px] leading-snug text-[#8B97A2] md:flex-row md:items-start md:justify-between md:gap-3 md:text-[10px]">
           <span className="min-w-0">{copy.kickerLeft}</span>
-          <span className="sm:max-w-[46%] sm:shrink-0 sm:text-right">{copy.kickerRight}</span>
+          <span className="md:max-w-[46%] md:shrink-0 md:text-right">{copy.kickerRight}</span>
         </header>
-        <h3 className="text-[12px] leading-snug font-bold text-[#1B242C] sm:text-[13px]">{copy.heading}</h3>
-        <p className="mt-1 text-[10px] leading-[1.45] text-[#3C4953] sm:text-[11px]">{copy.lead}</p>
+        <h3 className="text-[15px] leading-snug font-bold text-[#1B242C] md:text-[13px]">{copy.heading}</h3>
+        <p className="mt-1 text-[12px] leading-[1.45] text-[#3C4953] md:text-[11px]">{copy.lead}</p>
         <div className="mt-2 min-w-0">
           <GearboxDrawing />
         </div>
-        <p className="mt-1 text-center text-[9px] text-[#4C5963] sm:text-[10px]">{copy.figure}</p>
-        <p className="mt-0.5 hidden text-[9px] leading-snug text-[#5C6973] sm:block">{copy.legend}</p>
-        <h3 className="mt-2 text-[12px] leading-snug font-bold text-[#1B242C] sm:mt-2.5 sm:text-[13px]">
+        <p className="mt-1 text-center text-[11px] text-[#4C5963] md:text-[10px]">{copy.figure}</p>
+        <p className="mt-0.5 text-[11px] leading-snug text-[#5C6973] md:text-[10px]">{copy.legend}</p>
+        <h3 className="mt-2.5 text-[15px] leading-snug font-bold text-[#1B242C] md:mt-2 md:text-[13px]">
           {copy.section}
         </h3>
-        <p className="mt-1 hidden text-[10px] leading-snug text-[#3C4953] sm:block">{copy.sectionLead}</p>
-        <p className="mt-1.5 text-center text-[9px] text-[#5C6973]">{copy.tableCaption}</p>
-        <table className="mt-1 w-full table-fixed border-collapse text-[9px] text-[#243038] sm:text-[10px]">
+        <p className="mt-1 text-[12px] leading-snug text-[#3C4953] md:text-[11px]">{copy.sectionLead}</p>
+        <p className="mt-1.5 text-center text-[11px] text-[#5C6973] md:text-[10px]">{copy.tableCaption}</p>
+        <table className="mt-1 w-full table-fixed border-collapse text-[12px] text-[#243038] md:text-[10px]">
           <thead>
             <tr className="bg-[#F3F6F8]">
-              <th className="border border-[#D5DEE5] px-1 py-1 text-left font-semibold break-words sm:px-1.5">
+              <th className="border border-[#D5DEE5] px-1.5 py-1.5 text-left font-semibold break-words md:px-1 md:py-1">
                 {copy.head[0]}
               </th>
-              <th className="w-[28%] border border-[#D5DEE5] px-1 py-1 text-left font-semibold sm:w-[34%] sm:px-1.5">
+              <th className="w-[32%] border border-[#D5DEE5] px-1.5 py-1.5 text-left font-semibold md:w-[30%] md:px-1 md:py-1">
                 {copy.head[1]}
               </th>
             </tr>
@@ -116,8 +116,8 @@ export function DocumentSheet({
           <tbody>
             {previewRows.map((row) => (
               <tr key={row[0]}>
-                <td className="border border-[#D5DEE5] px-1 py-1 break-words sm:px-1.5">{row[0]}</td>
-                <td className="border border-[#D5DEE5] px-1 py-1 tabular-nums sm:px-1.5">{row[1]}</td>
+                <td className="border border-[#D5DEE5] px-1.5 py-1.5 break-words md:px-1 md:py-1">{row[0]}</td>
+                <td className="border border-[#D5DEE5] px-1.5 py-1.5 tabular-nums md:px-1 md:py-1">{row[1]}</td>
               </tr>
             ))}
           </tbody>

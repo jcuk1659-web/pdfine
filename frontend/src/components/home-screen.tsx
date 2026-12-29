@@ -260,7 +260,7 @@ export function HomeScreen() {
         ))}
       </ul>
 
-      {/* До xl загрузка сверху, примеры рядом. С xl — три ровные колонки. */}
+      {/* На телефоне примеры друг под другом. С md — рядом. С xl — три ровные колонки. */}
       <section className="mx-auto mt-5 flex w-full max-w-[1180px] flex-col gap-4 sm:mt-6 sm:gap-5 xl:grid xl:grid-cols-[minmax(0,1fr)_340px_minmax(0,1fr)] xl:items-stretch xl:gap-5">
         <div className="order-1 mx-auto w-full max-w-[420px] xl:order-2 xl:max-w-none xl:pt-7" ref={uploadRef} id="upload">
           <div className="w-full rounded-[24px] bg-white p-3.5 shadow-[0_18px_50px_rgba(27,36,44,0.08)] ring-1 ring-black/[0.04] sm:rounded-[28px] sm:p-5">
@@ -348,7 +348,7 @@ export function HomeScreen() {
           </div>
         </div>
 
-        <div className="order-2 grid grid-cols-2 items-stretch gap-2 sm:gap-3 xl:contents">
+        <div className="order-2 grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 md:gap-3 xl:contents">
           <DocumentSheet locale="zh" caption="До (CN)" compact className="xl:order-1" />
           <DocumentSheet locale="ru" caption="После (RU)" compact className="xl:order-3" />
         </div>
