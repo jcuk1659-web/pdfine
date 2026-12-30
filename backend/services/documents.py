@@ -23,6 +23,7 @@ from backend.services.pdf_engine import (
     PdfEngineError,
     count_pdf_pages,
     page_sizes,
+    billable_page_indices,
     rebuild_pdf,
     render_layout_previews,
     render_page_previews,
@@ -139,8 +140,22 @@ async def translate_for_user(
             total_pages,
             limit=page_limit,
         )
-        charged = await charge_pages(session, user, len(requested))
-        selected = requested[:charged]
+        billable = set(
+            await asyncio.to_thread(
+                billable_page_indices,
+                staging,
+                requested,
+                source_lang=resolved_source,
+                target_lang=resolved_target,
+            )
+        )
+        billable_count = sum(1 for index in requested if index in billable)
+        if settings.page_limits_enabled and billable_count and user.pages_balance <= 0:
+            raise BalanceError("Недостаточно страниц на балансе.")
+        charged = await charge_pages(session, user, billable_count) if billable_count else 0
+        selected = _affordable_prefix(requested, billable, charged if settings.page_limits_enabled else billable_count)
+        if not selected:
+            raise BalanceError("Недостаточно страниц на балансе.")
         document = Document(
             user_id=user.id,
             filename=safe_name,
@@ -210,6 +225,36 @@ async def translate_for_user(
         return document
     finally:
         staging.unlink(missing_ok=True)
+
+
+def _affordable_prefix(requested: list[int], billable: set[int], budget: int) -> list[int]:
+    """Take pages in order until the next billable page no longer fits in the budget."""
+
+    selected: list[int] = []
+    used = 0
+    for index in requested:
+        if index in billable:
+            if used >= budget:
+                break
+            used += 1
+        selected.append(index)
+    return selected
+
+
+def pages_due(document: Document) -> int:
+    """Billable pages that are not translated yet."""
+
+    remaining = list(range(document.translated_pages or 0, document.total_pages or 0))
+    if not remaining or not document.original_pdf_path:
+        return max(0, (document.total_pages or 0) - (document.translated_pages or 0))
+    return len(
+        billable_page_indices(
+            document.original_pdf_path,
+            remaining,
+            source_lang=document.source_lang or "auto",
+            target_lang=document.target_lang or "ru",
+        )
+    )
 
 
 def job_page_indices(document: Document) -> list[int]:
@@ -295,8 +340,15 @@ async def finish_document_translation(document_id: int, user_id: int, settings: 
                     await _append_page_translation(session, settings, document, page_index)
             except Exception:
                 logger.exception("Не удалось доперевести документ %s", document_id)
-                unfinished = max(0, len(pages) - document.translated_pages)
-                await refund_pages(session, user, unfinished)
+                unfinished_pages = pages[document.translated_pages :]
+                unfinished = await asyncio.to_thread(
+                    billable_page_indices,
+                    Path(document.original_pdf_path),
+                    unfinished_pages,
+                    source_lang=document.source_lang or settings.source_lang,
+                    target_lang=document.target_lang or settings.target_lang,
+                )
+                await refund_pages(session, user, len(unfinished))
                 document.status = "failed"
                 document.error_message = "Не удалось доперевести остальные страницы. Непереведённые страницы вернулись на баланс."
                 await session.commit()
@@ -372,8 +424,24 @@ async def continue_document(
     if not remaining:
         raise DocumentError("Все страницы этого файла уже переведены.")
 
-    charged = await charge_pages(session, user, len(remaining))
-    selected = remaining[:charged]
+    billable = set(
+        await asyncio.to_thread(
+            billable_page_indices,
+            original,
+            remaining,
+            source_lang=document.source_lang or settings.source_lang,
+            target_lang=document.target_lang or settings.target_lang,
+        )
+    )
+    billable_count = sum(1 for index in remaining if index in billable)
+    charged = await charge_pages(session, user, billable_count) if billable_count else 0
+    selected = _affordable_prefix(
+        remaining,
+        billable,
+        charged if settings.page_limits_enabled else billable_count,
+    )
+    if not selected:
+        raise DocumentError("Все страницы этого файла уже переведены.")
     folder = document_dir(settings, user.id, document.id)
     partial = folder / "continue.pdf"
     try:

@@ -73,6 +73,7 @@ class UploadOut(BaseModel):
     profile: str
     status: str = "ready"
     charged_pages: int = 0
+    pages_due: int = 0
     error_message: str = ""
     blocks: list[EditorBlockIn]
     previews: list[PreviewOut]
@@ -104,6 +105,7 @@ class DocumentOut(BaseModel):
     pages_balance: int
     status: str = "ready"
     charged_pages: int = 0
+    pages_due: int = 0
     error_message: str = ""
     blocks: list[EditorBlockIn]
     previews: list[PreviewOut]

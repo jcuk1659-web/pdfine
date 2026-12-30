@@ -56,5 +56,6 @@ export type DocumentPayload = {
   profile?: string;
   status?: string;
   charged_pages?: number;
+  pages_due?: number;
   error_message?: string;
 };

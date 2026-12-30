@@ -43,6 +43,7 @@ from backend.services.documents import (
     rebuild_document,
     resume_unfinished_translations,
     schedule_finish_translation,
+    pages_due,
     translate_for_user,
 )
 from backend.services.telegram import bot_username
@@ -155,6 +156,7 @@ async def _document_out(
         pages_balance=_pages_balance_for_client(user, settings),
         status=document.status or "ready",
         charged_pages=document.charged_pages or document.translated_pages,
+        pages_due=await asyncio.to_thread(pages_due, document),
         error_message=document.error_message or "",
         blocks=_block_models(document),
         previews=_preview_items(document, request, token),
@@ -319,6 +321,7 @@ async def upload_pdf(
     if (document.status or "ready") == "translating":
         schedule_finish_translation(document.id, user.id, settings)
     charged = document.charged_pages or document.translated_pages
+    due = await asyncio.to_thread(pages_due, document)
     return UploadOut(
         document_id=document.id,
         filename=document.filename,
@@ -326,10 +329,11 @@ async def upload_pdf(
         translated_pages=document.translated_pages,
         pages_charged=charged,
         pages_balance=_pages_balance_for_client(user, settings),
-        truncated=charged < document.total_pages,
+        truncated=due > 0,
         profile=profile,
         status=document.status or "ready",
         charged_pages=charged,
+        pages_due=due,
         error_message=document.error_message or "",
         blocks=_block_models(document),
         previews=_preview_items(document, request, token),
@@ -418,11 +422,14 @@ async def download_pdf(
         document = await get_owned_document(session, user, doc_id)
     except DocumentError as exc:
         raise _http_error(exc, status=404) from exc
-    if (document.translated_pages or 0) < (document.total_pages or 0):
-        raise HTTPException(
-            status_code=402,
-            detail="Файл переведён не полностью. Оплатите оставшиеся страницы, чтобы скачать PDF.",
+    due = await asyncio.to_thread(pages_due, document)
+    if due > 0 or (document.translated_pages or 0) < (document.total_pages or 0):
+        detail = (
+            "Файл переведён не полностью. Оплатите оставшиеся страницы, чтобы скачать PDF."
+            if due > 0
+            else "Файл переведён не полностью. Допереведите оставшиеся страницы, чтобы скачать PDF."
         )
+        raise HTTPException(status_code=402, detail=detail)
     path = Path(document.result_pdf_path or "")
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Переведённый PDF ещё не готов.")

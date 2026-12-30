@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,7 +13,7 @@ from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarku
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import Settings
-from backend.services.documents import DocumentError, translate_for_user
+from backend.services.documents import DocumentError, pages_due, translate_for_user
 from backend.services.pdf_engine import PdfEngineError
 from backend.services.users import (
     BalanceError,
@@ -151,8 +152,6 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
             async with session_factory() as session:
                 user = await get_or_create_telegram_user(session, settings, message.from_user.id)
                 user = await cap_unpaid_free_balance(session, settings, user)
-                if settings.page_limits_enabled and user.pages_balance <= 0:
-                    raise BalanceError("Недостаточно страниц на балансе.")
                 stored = await translate_for_user(
                     session,
                     settings,
@@ -161,7 +160,6 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
                     filename=name,
                     profile="general",
                     page_from=1,
-                    page_limit=None if not settings.page_limits_enabled else user.pages_balance,
                 )
                 await session.refresh(user)
                 result_path = Path(stored.result_pdf_path or "")
@@ -176,9 +174,15 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
                 )
                 if keyboard is None:
                     caption = f"{caption}\nРедактор: {editor_url}"
-                if stored.translated_pages < stored.total_pages:
+                due = await asyncio.to_thread(pages_due, stored)
+                if due > 0:
                     await message.answer(
                         caption + "\nСкачать PDF можно после оплаты оставшихся страниц в редакторе.",
+                        reply_markup=keyboard,
+                    )
+                elif stored.translated_pages < stored.total_pages:
+                    await message.answer(
+                        caption + "\nОставшиеся пустые и уже русские страницы допереводятся в редакторе.",
                         reply_markup=keyboard,
                     )
                 elif result_path.is_file():

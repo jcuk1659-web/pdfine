@@ -304,6 +304,57 @@ def count_pdf_pages(source: str | Path) -> int:
         document.close()
 
 
+def billable_page_indices(
+    source: str | Path,
+    page_indices: list[int],
+    *,
+    source_lang: str = "auto",
+    target_lang: str = "ru",
+) -> list[int]:
+    """Pages that need paid translation. Empty and already-target pages are free.
+
+    A scan without a text layer stays billable: the text is inside the image
+    and is only visible after OCR.
+    """
+
+    path = Path(source)
+    if not path.is_file():
+        raise PdfEngineError(f"Файл не найден: {path}")
+    try:
+        document = pymupdf.open(path)
+    except pymupdf.FileDataError as exc:
+        raise PdfEngineError(f"Не удалось открыть PDF: {exc}") from exc
+    billable: list[int] = []
+    try:
+        _ensure_open_document(document)
+        for page_index in page_indices:
+            if page_index < 0 or page_index >= document.page_count:
+                continue
+            if _page_is_billable(document[page_index], source_lang, target_lang):
+                billable.append(page_index)
+    finally:
+        document.close()
+    return billable
+
+
+def _page_is_billable(page: pymupdf.Page, source_lang: str, target_lang: str) -> bool:
+    text = page.get_text("text") or ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not any(any(char.isalpha() for char in line) for line in lines):
+        try:
+            return bool(page.get_images())
+        except Exception:
+            return False
+    for line in lines:
+        if (
+            _needs_translation(line)
+            and not _already_in_target(line, target_lang, source_lang)
+            and not _unreadable_source(line)
+        ):
+            return True
+    return False
+
+
 def page_sizes(source: str | Path) -> list[tuple[float, float]]:
     """Return each page size in PDF points, in page order."""
 

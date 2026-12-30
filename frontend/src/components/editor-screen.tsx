@@ -42,6 +42,11 @@ function pagesToBuy(remaining: number, balance: number): number {
   return Math.max(0, remaining - Math.max(0, balance));
 }
 
+function pagesDue(document: DocumentPayload): number {
+  if (typeof document.pages_due === "number") return document.pages_due;
+  return Math.max(0, document.total_pages - document.translated_pages);
+}
+
 function paywallOfferText(remaining: number, balance: number): string {
   const need = pagesToBuy(remaining, balance);
   if (need <= 0) {
@@ -471,6 +476,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const freeTailStarted = useRef(false);
 
   useEffect(() => {
     if (queryToken) rememberToken(queryToken);
@@ -515,7 +521,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                 setBlocks(currentDoc.blocks);
                 setRevision((value) => value + 1);
               }
-              if (currentDoc.translated_pages < currentDoc.total_pages && balance > 0) {
+              if (pagesDue(currentDoc) > 0 && balance > 0) {
                 setBusy(true);
                 try {
                   const continued = await continueTranslation(documentId);
@@ -542,8 +548,29 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                 } finally {
                   if (!cancelled) setBusy(false);
                 }
-              } else {
+              } else if (pagesDue(currentDoc) > 0) {
                 setPricingOpen(true);
+              } else if (currentDoc.translated_pages < currentDoc.total_pages) {
+                setBusy(true);
+                try {
+                  const continued = await continueTranslation(documentId);
+                  if (cancelled) return;
+                  setDocument(continued);
+                  blocksRef.current = continued.blocks;
+                  originsRef.current = new Map(continued.blocks.map((block) => [block.id, [...block.bbox]]));
+                  heightsRef.current = new Map();
+                  safeFontRef.current = new Map(continued.blocks.map((block) => [block.id, block.font_size]));
+                  capsRef.current = new Map();
+                  setFontCaps(new Map());
+                  setBlocks(continued.blocks);
+                  setRevision((value) => value + 1);
+                } catch (err: unknown) {
+                  if (!cancelled) {
+                    setError(err instanceof ApiError ? err.message : "Не удалось продолжить перевод.");
+                  }
+                } finally {
+                  if (!cancelled) setBusy(false);
+                }
               }
             })
             .catch(() => undefined);
@@ -589,8 +616,25 @@ export function EditorScreen({ documentId }: { documentId: string }) {
 
   useEffect(() => {
     if (!document || document.status === "translating") return;
-    if (document.translated_pages < document.total_pages) reachGoal("paywall_view");
-  }, [document?.status, document?.translated_pages, document?.total_pages]);
+    if (pagesDue(document) > 0) reachGoal("paywall_view");
+  }, [document?.status, document?.pages_due, document?.translated_pages, document?.total_pages]);
+
+  useEffect(() => {
+    freeTailStarted.current = false;
+  }, [documentId]);
+
+  useEffect(() => {
+    if (!document || loading || busy || paying || paymentReturn) return;
+    if (document.status === "translating") return;
+    if (pagesDue(document) > 0) {
+      freeTailStarted.current = false;
+      return;
+    }
+    if (document.translated_pages >= document.total_pages) return;
+    if (freeTailStarted.current) return;
+    freeTailStarted.current = true;
+    void continuePaidPages();
+  }, [document, loading, busy, paying, paymentReturn]);
 
   const metric = document?.pages.find((item) => item.page === page);
   const original = document?.original_previews.find((item) => item.page === page);
@@ -678,7 +722,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
   async function openNeededCheckout() {
     if (!document || paying) return;
     const balance = user?.pages_balance ?? document.pages_balance ?? 0;
-    const need = pagesToBuy(document.total_pages - document.translated_pages, balance);
+    const need = pagesToBuy(pagesDue(document), balance);
     if (need <= 0) {
       void continuePaidPages();
       return;
@@ -806,7 +850,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
             </p>
           ) : null}
 
-          {document.status !== "translating" && document.translated_pages < document.total_pages ? (
+          {document.status !== "translating" && pagesDue(document) > 0 ? (
             <div className="mx-auto mt-4 flex w-full max-w-[760px] flex-col gap-3 rounded-[20px] bg-white px-4 py-4 shadow-[0_12px_32px_rgba(24,117,126,0.10)] ring-1 ring-[#18757E]/20 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-semibold text-[#1B242C]">
@@ -815,7 +859,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                 <p className="mt-1 text-sm text-[#5E6A75]">
                   {busy
                     ? "Допереводим оставшиеся страницы этого файла…"
-                    : paywallOfferText(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)}
+                    : paywallOfferText(pagesDue(document), user?.pages_balance ?? 0)}
                 </p>
               </div>
               {(user?.pages_balance ?? document.pages_balance ?? 0) > 0 ? (
@@ -837,7 +881,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                   >
                     {paying
                       ? "Открываю оплату…"
-                      : buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)}
+                      : buyRestLabel(pagesDue(document), user?.pages_balance ?? 0)}
                   </Button>
                   <button
                     type="button"
@@ -916,12 +960,16 @@ export function EditorScreen({ documentId }: { documentId: string }) {
               type="button"
               disabled={busy || paying || document.status === "translating"}
               onClick={() => {
-                if (document.translated_pages < document.total_pages) {
+                if (pagesDue(document) > 0) {
                   if ((user?.pages_balance ?? 0) > 0) {
                     void continuePaidPages();
                     return;
                   }
                   void openNeededCheckout();
+                  return;
+                }
+                if (document.translated_pages < document.total_pages) {
+                  void continuePaidPages();
                   return;
                 }
                 void rebuildAndDownload();
@@ -933,14 +981,16 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                 ? "Допереводим остальные страницы…"
                 : paying
                   ? "Открываю оплату…"
-                  : document.translated_pages < document.total_pages
+                  : pagesDue(document) > 0
                     ? (user?.pages_balance ?? 0) > 0
                       ? "Перевести остальное"
-                      : buyRestLabel(document.total_pages - document.translated_pages, user?.pages_balance ?? 0)
+                      : buyRestLabel(pagesDue(document), user?.pages_balance ?? 0)
+                    : document.translated_pages < document.total_pages
+                      ? "Доперевести бесплатные страницы"
                     : "Пересобрать и скачать PDF"}
             </Button>
             {document.status !== "translating" &&
-            document.translated_pages < document.total_pages &&
+            pagesDue(document) > 0 &&
             (user?.pages_balance ?? 0) <= 0 ? (
               <button
                 type="button"
@@ -961,8 +1011,8 @@ export function EditorScreen({ documentId }: { documentId: string }) {
         balance={user?.pages_balance ?? document?.pages_balance ?? null}
         returnPath={`/editor/${documentId}`}
         neededPages={
-          document && document.translated_pages < document.total_pages
-            ? Math.max(0, document.total_pages - document.translated_pages - (user?.pages_balance ?? 0))
+          document && pagesDue(document) > 0
+            ? Math.max(0, pagesDue(document) - (user?.pages_balance ?? 0))
             : 0
         }
       />
