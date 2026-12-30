@@ -89,6 +89,22 @@ def main() -> None:
     )
     mixed = "Согласно договору From the Recipient the payment is due."
     _check("mixed line still translated", not _already_in_target(mixed, "ru"))
+
+    chinese_date = "1995秆 2 月 第一版 1995年 2 月 第 一 次 印 别"
+    chinese_ok = "1995 г. февраль первое издание, февраль 1995 г. первый тираж"
+    _check(
+        "chinese month may become a word",
+        "февраль" in _prepare_translated_text(chinese_date, chinese_ok, "ru"),
+    )
+    _check(
+        "chinese year still required",
+        _prepare_translated_text(chinese_date, "1996 г. февраль первое издание", "ru") == chinese_date,
+    )
+    chinese_price = "定价: 50元"
+    _check(
+        "chinese price still required",
+        _prepare_translated_text(chinese_price, "Цена: 20 юаней", "ru") == chinese_price,
+    )
     print("all guards passed")
 
 

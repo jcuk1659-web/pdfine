@@ -1585,8 +1585,17 @@ def _numbers_preserved(source: str, translated: str, target_lang: str, source_la
         # "Term 1" may become "Первый триместр". A new digit means the amount changed.
         if len(number) == 1 and not any(char.isdigit() for char in translated):
             continue
+        # 2月 can become «февраль». Year and longer numbers still have to stay.
+        if _has_cjk(source) and len(number) <= 2 and _cjk_calendar_number(source, number):
+            continue
         return False
     return True
+
+
+def _cjk_calendar_number(source: str, number: str) -> bool:
+    """True when the number is a Chinese month or day, not a price or code."""
+
+    return bool(re.search(rf"(?<!\d){re.escape(number)}\s*[月日]", source))
 
 
 def _blanks_filled(source: str, translated: str) -> bool:
