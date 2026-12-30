@@ -41,6 +41,8 @@ _THOUSANDS_RE = re.compile(
 )
 _TABLE_PAD_RIGHT = 4.5
 _LINE_GAP_SPLIT = 4.0
+# OCR still runs when a page has fewer native marks than this.
+_OCR_SPARSE_NATIVE_LIMIT = 12
 
 _GLYPH_REPLACEMENTS = {
     "℃": "°C",
@@ -313,8 +315,8 @@ def billable_page_indices(
 ) -> list[int]:
     """Pages that need paid translation. Empty and already-target pages are free.
 
-    A scan without a text layer stays billable: the text is inside the image
-    and is only visible after OCR.
+    A scan stays billable: the text is inside the image and is only visible
+    after OCR. A short Russian stamp on that image does not make the page free.
     """
 
     path = Path(source)
@@ -337,14 +339,23 @@ def billable_page_indices(
     return billable
 
 
+def _page_has_raster_images(page: pymupdf.Page) -> bool:
+    try:
+        return bool(page.get_images(full=True))
+    except Exception:
+        return False
+
+
+def _page_native_marks(page: pymupdf.Page) -> int:
+    return len(re.findall(r"\S", page.get_text("text") or ""))
+
+
 def _page_is_billable(page: pymupdf.Page, source_lang: str, target_lang: str) -> bool:
     text = page.get_text("text") or ""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    images = _page_has_raster_images(page)
     if not any(any(char.isalpha() for char in line) for line in lines):
-        try:
-            return bool(page.get_images())
-        except Exception:
-            return False
+        return images
     for line in lines:
         if (
             _needs_translation(line)
@@ -352,6 +363,9 @@ def _page_is_billable(page: pymupdf.Page, source_lang: str, target_lang: str) ->
             and not _unreadable_source(line)
         ):
             return True
+    # OCR still reads a scan when the text layer is only a short stamp.
+    if images and _page_native_marks(page) < _OCR_SPARSE_NATIVE_LIMIT:
+        return True
     return False
 
 
@@ -879,9 +893,9 @@ def _ocr_image_text_blocks(
         # text PDF hangs/kills uvicorn and the upload UI looks like a reload.
         native = by_page.get(page_index) or []
         native_letters = sum(len(re.findall(r"\S", block.text)) for block in native)
-        if native_letters >= 12:
+        if native_letters >= _OCR_SPARSE_NATIVE_LIMIT:
             continue
-        if not images and native_letters >= 12:
+        if not images and native_letters >= _OCR_SPARSE_NATIVE_LIMIT:
             continue
         try:
             # Higher DPI catches large display titles like «INVOICE».
