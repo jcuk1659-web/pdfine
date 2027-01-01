@@ -1,7 +1,7 @@
 /** Exact-page checkout quotes for the paywall, dialog, and landing calculator. */
 
-export const PAGE_RATE_RUB = 5;
-export const MIN_PAYMENT_RUB = 50;
+export const PAGE_RATE_RUB = 2;
+export const MIN_PAYMENT_RUB = 20;
 export const MAX_CHECKOUT_PAGES = 5000;
 
 export type PageQuote = {
@@ -25,7 +25,7 @@ function clampPages(pages: number): number {
   return Math.max(1, Math.min(MAX_CHECKOUT_PAGES, raw));
 }
 
-/** Price `pages` at the published rate; raise tiny orders to the 50 ₽ floor. */
+/** Price `pages` at the published rate; raise tiny orders to the checkout floor. */
 export function quotePages(pages: number): PageQuote {
   const requestedPages = clampPages(pages);
   let billed = requestedPages;

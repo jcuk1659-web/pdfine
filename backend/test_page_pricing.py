@@ -26,15 +26,15 @@ def _check(name: str, condition: bool) -> None:
 
 
 def main() -> None:
-    _check("rate", PAGE_RATE_RUB == 5)
-    _check("floor", MIN_PAYMENT_RUB == 50)
+    _check("rate", PAGE_RATE_RUB == 2)
+    _check("floor", MIN_PAYMENT_RUB == 20)
     _check("min pages", min_checkout_pages() == 10)
-    _check("one page raises to floor", quote_pages(1) == (10, 50))
-    _check("five pages raise to floor", quote_pages(5) == (10, 50))
-    _check("ten pages stay exact", quote_pages(10) == (10, 50))
-    _check("twenty six pages stay exact", quote_pages(26) == (26, 130))
-    _check("forty six pages stay exact", quote_pages(46) == (46, 230))
-    _check("one hundred seventy three pages stay exact", quote_pages(173) == (173, 865))
+    _check("one page raises to floor", quote_pages(1) == (10, 20))
+    _check("five pages raise to floor", quote_pages(5) == (10, 20))
+    _check("ten pages stay exact", quote_pages(10) == (10, 20))
+    _check("twenty six pages stay exact", quote_pages(26) == (26, 52))
+    _check("forty six pages stay exact", quote_pages(46) == (46, 92))
+    _check("one hundred seventy three pages stay exact", quote_pages(173) == (173, 346))
 
     try:
         quote_pages(0)
@@ -50,19 +50,19 @@ def main() -> None:
 
     _check(
         "matching exact payment",
-        exact_payment_matches(46, 230.0, "230.00", "RUB"),
+        exact_payment_matches(46, 92.0, "92.00", "RUB"),
     )
     _check(
         "underpaid exact payment rejected",
-        not exact_payment_matches(46, 230.0, "50.00", "RUB"),
+        not exact_payment_matches(46, 92.0, "20.00", "RUB"),
     )
     _check(
         "floor payment credits billed pages",
-        exact_payment_matches(10, 50.0, "50.00", "RUB"),
+        exact_payment_matches(10, 20.0, "20.00", "RUB"),
     )
     _check(
-        "unraised small page count rejected",
-        not exact_payment_matches(5, 25.0, "25.00", "RUB"),
+        "previous rate payment still matches stored amount",
+        exact_payment_matches(46, 230.0, "230.00", "RUB"),
     )
 
 

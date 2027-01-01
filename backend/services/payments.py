@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 YOOKASSA_API = "https://api.yookassa.ru/v3"
 
 # Server-side prices. The browser cannot choose the amount.
-PAGE_RATE_RUB = 5
-MIN_PAYMENT_RUB = 50
+PAGE_RATE_RUB = 2
+MIN_PAYMENT_RUB = 20
 MAX_CHECKOUT_PAGES = 5000
 EXACT_PACK_ID = "pages"
 
@@ -66,19 +66,18 @@ def quote_pages(pages: int) -> tuple[int, int]:
 
 
 def exact_payment_matches(pages_added: int, amount: float, paid_value: str, paid_currency: str) -> bool:
-    """True when a stored exact-page payment matches the YooKassa amount."""
+    """True when a stored exact-page payment matches the YooKassa amount.
 
-    try:
-        billed, price_rub = quote_pages(pages_added)
-    except PaymentError:
+    The stored amount is authoritative so a later rate change still credits
+    payments that were created at the previous price.
+    """
+
+    if pages_added < 1 or pages_added > MAX_CHECKOUT_PAGES:
         return False
-    expected = f"{price_rub:.2f}"
-    return (
-        billed == pages_added
-        and paid_currency == "RUB"
-        and paid_value == expected
-        and float(amount) == float(price_rub)
-    )
+    if amount <= 0:
+        return False
+    expected = f"{float(amount):.2f}"
+    return paid_currency == "RUB" and paid_value == expected
 
 
 def _payment_return_path(return_path: str | None) -> str:
