@@ -34,8 +34,8 @@ import {
   syncPayments,
 } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
-import { pagesLeftPhrase, pagesWord } from "@/lib/languages";
-import { estimatePrice } from "@/lib/pricing";
+import { pagesAccusative, pagesLeftPhrase, pagesWord } from "@/lib/languages";
+import { formatRub, quotePages } from "@/lib/pricing";
 import type { DocumentPayload, EditorBlock, PageMetric, PublicConfig, UserMe } from "@/lib/types";
 
 function pagesToBuy(remaining: number, balance: number): number {
@@ -52,15 +52,17 @@ function paywallOfferText(remaining: number, balance: number): string {
   if (need <= 0) {
     return `${pagesLeftPhrase(remaining)}. На балансе хватает страниц, перевод продолжится с того же файла.`;
   }
-  const offer = estimatePrice(need);
-  return `${pagesLeftPhrase(remaining)}. Чтобы скачать весь файл, нужен ${offer.label} за ${offer.priceRub.toLocaleString("ru-RU")}\u00A0₽.`;
+  const quote = quotePages(need);
+  if (quote.raisedToMin) {
+    return `${pagesLeftPhrase(remaining)}. Минимальная оплата — ${formatRub(quote.priceRub)} за ${quote.pages} страниц, лишние останутся на балансе.`;
+  }
+  return `${pagesLeftPhrase(remaining)}. Чтобы скачать весь файл, оплатите ${quote.pages} ${pagesAccusative(quote.pages)} за ${formatRub(quote.priceRub)}.`;
 }
 
 function buyRestLabel(remaining: number, balance: number): string {
   const need = pagesToBuy(remaining, balance);
   if (need <= 0) return "Доперевести и скачать";
-  const offer = estimatePrice(need);
-  return `Доперевести за ${offer.priceRub.toLocaleString("ru-RU")}\u00A0₽`;
+  return `Доперевести за ${formatRub(quotePages(need).priceRub)}`;
 }
 
 async function syncPaidBalance(before: number): Promise<number> {
@@ -727,14 +729,13 @@ export function EditorScreen({ documentId }: { documentId: string }) {
       void continuePaidPages();
       return;
     }
-    const offer = estimatePrice(need);
+    const quote = quotePages(need);
     setPaying(true);
     setError("");
     reachGoal("buy_click");
     try {
       const created = await createPayment(
-        offer.packId,
-        offer.packCount,
+        quote.requestedPages,
         `/editor/${documentId}`,
         balance,
       );
@@ -889,7 +890,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                     onClick={() => setPricingOpen(true)}
                     className="text-center text-sm font-medium text-[#18757E] sm:text-right"
                   >
-                    Другие пакеты
+                    Другое количество
                   </button>
                 </div>
               )}
@@ -998,7 +999,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
                 onClick={() => setPricingOpen(true)}
                 className="mt-3 w-full text-center text-sm font-medium text-[#18757E]"
               >
-                Другие пакеты
+                Другое количество
               </button>
             ) : null}
           </section>
@@ -1006,6 +1007,11 @@ export function EditorScreen({ documentId }: { documentId: string }) {
       ) : null}
 
       <PricingDialog
+        key={`${pricingOpen ? "open" : "closed"}-${
+          document && pagesDue(document) > 0
+            ? Math.max(0, pagesDue(document) - (user?.pages_balance ?? 0))
+            : 0
+        }`}
         open={pricingOpen}
         onOpenChange={setPricingOpen}
         balance={user?.pages_balance ?? document?.pages_balance ?? null}

@@ -112,15 +112,14 @@ export function notePaymentSuccess(balance: number): void {
 }
 
 export function createPayment(
-  packId: string,
-  packCount = 1,
+  pages: number,
   returnPath?: string,
   balanceBefore?: number | null,
 ): Promise<{ confirmation_url: string }> {
   if (typeof balanceBefore === "number") rememberCheckoutBalance(balanceBefore);
   return apiJson<{ confirmation_url: string }>("/api/payments/create", {
     method: "POST",
-    body: JSON.stringify({ pack_id: packId, pack_count: packCount, return_path: returnPath }),
+    body: JSON.stringify({ pages, return_path: returnPath }),
   }).then((created) => {
     reachGoal("payment_start");
     return created;

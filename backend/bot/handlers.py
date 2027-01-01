@@ -89,25 +89,18 @@ def build_router(session_factory: async_sessionmaker[AsyncSession], settings: Se
             return
         if payload.startswith("buy_"):
             code = payload.removeprefix("buy_")
-            catalog = {
-                "10": ("10 страниц", "59 ₽", ""),
-                "30": ("30 страниц", "149 ₽", ""),
-                "150": ("150 страниц", "490 ₽", ""),
-                "600": ("600 страниц", "1 490 ₽", ""),
-            }
-            offer = catalog.get(code)
             async with session_factory() as session:
                 user = await get_or_create_telegram_user(
                     session, settings, message.from_user.id
                 )
-            if offer is None:
-                await message.answer("Не нашёл такой пакет. Откройте тарифы на сайте.")
+            if not code.isdigit():
+                await message.answer("Откройте тарифы на сайте pdfine.ru и укажите число страниц.")
                 return
-            title, price, extra = offer
             await message.answer(
-                f"Пакет: {title} за {price}.{extra}\n"
-                "Страницы не сгорают. Оплатите пакет на сайте pdfine.ru — "
-                "после оплаты страницы появятся на балансе.\n"
+                "Страницы оплачиваются поштучно: 5 ₽ за страницу, "
+                "минимальная оплата 50 ₽. Страницы не сгорают.\n"
+                "Оплатите нужное число страниц на сайте pdfine.ru — "
+                "после оплаты они появятся на балансе.\n"
                 f"Сейчас доступно {user.pages_balance} стр."
             )
             return

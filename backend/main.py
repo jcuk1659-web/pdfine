@@ -211,8 +211,7 @@ async def payment_create(
             session,
             settings,
             user,
-            body.pack_id.strip(),
-            body.pack_count,
+            body.pages,
             body.return_path,
         )
     except PaymentError as exc:

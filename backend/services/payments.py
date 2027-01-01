@@ -1,4 +1,4 @@
-"""YooKassa checkout and page-pack crediting."""
+"""YooKassa checkout and page-balance crediting."""
 
 from __future__ import annotations
 
@@ -19,7 +19,13 @@ logger = logging.getLogger(__name__)
 YOOKASSA_API = "https://api.yookassa.ru/v3"
 
 # Server-side prices. The browser cannot choose the amount.
-PACKS: dict[str, dict[str, int | str]] = {
+PAGE_RATE_RUB = 5
+MIN_PAYMENT_RUB = 50
+MAX_CHECKOUT_PAGES = 5000
+EXACT_PACK_ID = "pages"
+
+# Old pack checkouts may still complete after the switch to exact pages.
+LEGACY_PACKS: dict[str, dict[str, int | str]] = {
     "10": {"pages": 10, "price_rub": 59, "title": "10 страниц"},
     "30": {"pages": 30, "price_rub": 149, "title": "30 страниц"},
     "150": {"pages": 150, "price_rub": 490, "title": "150 страниц", "pro_days": 30},
@@ -29,6 +35,50 @@ PACKS: dict[str, dict[str, int | str]] = {
 
 class PaymentError(Exception):
     """Checkout could not be started or confirmed."""
+
+
+def min_checkout_pages() -> int:
+    """Smallest page count whose price meets the checkout floor."""
+
+    return max(1, (MIN_PAYMENT_RUB + PAGE_RATE_RUB - 1) // PAGE_RATE_RUB)
+
+
+def pages_or_error(pages: int) -> int:
+    if pages < 1 or pages > MAX_CHECKOUT_PAGES:
+        raise PaymentError(f"Можно оплатить от 1 до {MAX_CHECKOUT_PAGES} страниц.")
+    return pages
+
+
+def quote_pages(pages: int) -> tuple[int, int]:
+    """Return pages to credit and the ruble amount for a requested page count.
+
+    Orders below the floor are raised to ``min_checkout_pages`` so the unused
+    pages stay on the balance instead of charging a higher rate.
+    """
+
+    requested = pages_or_error(pages)
+    billed = requested
+    price_rub = requested * PAGE_RATE_RUB
+    if price_rub < MIN_PAYMENT_RUB:
+        billed = min_checkout_pages()
+        price_rub = billed * PAGE_RATE_RUB
+    return billed, price_rub
+
+
+def exact_payment_matches(pages_added: int, amount: float, paid_value: str, paid_currency: str) -> bool:
+    """True when a stored exact-page payment matches the YooKassa amount."""
+
+    try:
+        billed, price_rub = quote_pages(pages_added)
+    except PaymentError:
+        return False
+    expected = f"{price_rub:.2f}"
+    return (
+        billed == pages_added
+        and paid_currency == "RUB"
+        and paid_value == expected
+        and float(amount) == float(price_rub)
+    )
 
 
 def _payment_return_path(return_path: str | None) -> str:
@@ -48,40 +98,40 @@ def _payment_return_path(return_path: str | None) -> str:
     return "/?payment=return"
 
 
-def pack_or_error(pack_id: str) -> dict[str, int | str]:
-    pack = PACKS.get(pack_id)
-    if pack is None:
-        raise PaymentError("Такого пакета нет.")
-    return pack
-
-
-def pack_count_or_error(pack_count: int) -> int:
-    if pack_count < 1 or pack_count > 9:
-        raise PaymentError("Можно оплатить от 1 до 9 одинаковых пакетов.")
-    return pack_count
+def _legacy_payment_matches(payment: Payment, paid_value: str, paid_currency: str) -> bool:
+    pack = LEGACY_PACKS.get(payment.pack_id)
+    unit_pages = int(pack["pages"]) if pack is not None else 0
+    unit_price = int(pack["price_rub"]) if pack is not None else 0
+    count = payment.pages_added // unit_pages if unit_pages else 0
+    expected = f"{unit_price * count:.2f}" if count else ""
+    return not (
+        pack is None
+        or paid_currency != "RUB"
+        or count < 1
+        or count > 9
+        or payment.pages_added != unit_pages * count
+        or paid_value != expected
+        or float(payment.amount) != float(unit_price * count)
+    )
 
 
 async def create_checkout(
     session: AsyncSession,
     settings: Settings,
     user: User,
-    pack_id: str,
-    pack_count: int = 1,
+    pages: int,
     return_path: str | None = None,
 ) -> str:
     if not settings.yookassa_enabled:
         raise PaymentError("Оплата пока не подключена.")
-    pack = pack_or_error(pack_id)
-    count = pack_count_or_error(pack_count)
-    price_rub = int(pack["price_rub"]) * count
-    pages_added = int(pack["pages"]) * count
-    title = str(pack["title"]) if count == 1 else f"{count} × {pack['title']}"
+    pages_added, price_rub = quote_pages(pages)
+    title = f"{pages_added} стр."
     payment = Payment(
         user_id=user.id,
         amount=float(price_rub),
         pages_added=pages_added,
         status="pending",
-        pack_id=pack_id,
+        pack_id=EXACT_PACK_ID,
         created_at=datetime.utcnow(),
     )
     session.add(payment)
@@ -97,8 +147,7 @@ async def create_checkout(
         "metadata": {
             "payment_id": str(payment.id),
             "user_id": str(user.id),
-            "pack_id": pack_id,
-            "pack_count": str(count),
+            "pages": str(pages_added),
         },
     }
     data = await _yookassa_request(settings, "POST", "/payments", payload, uuid.uuid4().hex)
@@ -188,31 +237,24 @@ async def apply_remote_payment(
     if status != "succeeded" or not bool(remote.get("paid")):
         return
 
-    pack = PACKS.get(payment.pack_id)
     amount = remote.get("amount") or {}
     paid_value = str(amount.get("value") or "")
     paid_currency = str(amount.get("currency") or "")
-    unit_pages = int(pack["pages"]) if pack is not None else 0
-    unit_price = int(pack["price_rub"]) if pack is not None else 0
-    count = payment.pages_added // unit_pages if unit_pages else 0
-    expected = f"{unit_price * count:.2f}" if count else ""
-    if (
-        pack is None
-        or paid_currency != "RUB"
-        or count < 1
-        or count > 9
-        or payment.pages_added != unit_pages * count
-        or paid_value != expected
-        or float(payment.amount) != float(unit_price * count)
-    ):
-        logger.warning("Сумма платежа %s не совпала с пакетом", provider_id)
+    if payment.pack_id == EXACT_PACK_ID:
+        matched = exact_payment_matches(payment.pages_added, payment.amount, paid_value, paid_currency)
+        pro_days = 0
+    else:
+        matched = _legacy_payment_matches(payment, paid_value, paid_currency)
+        pack = LEGACY_PACKS.get(payment.pack_id) or {}
+        pro_days = int(pack.get("pro_days") or 0)
+    if not matched:
+        logger.warning("Сумма платежа %s не совпала с заказом", provider_id)
         return
 
     user = await session.get(User, payment.user_id)
     if user is None:
         return
     user.pages_balance += payment.pages_added
-    pro_days = int(pack.get("pro_days") or 0)
     if pro_days:
         start = user.pro_editor_until if user.pro_editor_until and user.pro_editor_until > datetime.utcnow() else datetime.utcnow()
         user.pro_editor_until = start + timedelta(days=pro_days)

@@ -41,8 +41,7 @@ class PublicConfigOut(BaseModel):
 
 
 class PaymentCreateIn(BaseModel):
-    pack_id: str
-    pack_count: int = 1
+    pages: int = Field(ge=1, le=5000)
     return_path: str | None = None
 
 

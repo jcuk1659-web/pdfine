@@ -24,7 +24,7 @@ import {
   pagesWord,
   type LanguageOption,
 } from "@/lib/languages";
-import { PAGE_PACKAGES } from "@/lib/pricing";
+import { PAGE_RATE_RUB } from "@/lib/pricing";
 import type { PublicConfig, UserMe } from "@/lib/types";
 
 const FEATURES = [
@@ -114,7 +114,6 @@ export function HomeScreen() {
 
   const target = TARGET_LANGUAGES.find((item) => item.code === targetLang) ?? TARGET_LANGUAGES[0];
   const freePages = config?.guest_free_pages ?? 2;
-  const starter = PAGE_PACKAGES[0];
   async function sendFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setError("Нужен файл PDF.");
@@ -237,11 +236,11 @@ export function HomeScreen() {
         <p className="mt-2.5 max-w-[32rem] text-[14px] leading-relaxed text-[#66737D] sm:mt-3 sm:text-base">
           <span className="sm:hidden">
             {target.result[0].toUpperCase() + target.result.slice(1)} PDF с таблицами и схемами. {freePages}{" "}
-            {pagesWord(freePages)} бесплатно, дальше {starter.pages} страниц за {starter.price}.
+            {pagesWord(freePages)} бесплатно, дальше {PAGE_RATE_RUB} ₽ за страницу.
           </span>
           <span className="hidden sm:inline">
             Загрузите документ и получите {target.result} PDF с таблицами, схемами и формулами.
-            Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста. Дальше пакет {starter.pages} страниц за {starter.price}.
+            Первые {freePages} {pagesWord(freePages)} — бесплатно, с редактором текста. Дальше {PAGE_RATE_RUB} ₽ за страницу.
           </span>
         </p>
       </header>
@@ -342,7 +341,7 @@ export function HomeScreen() {
             </div>
 
             <p className="mt-2.5 text-center text-xs text-[#8B97A3] sm:mt-3 sm:text-sm">
-              Дальше — {starter.pages} страниц за {starter.price}, есть редактор
+              Дальше — {PAGE_RATE_RUB} ₽ за страницу, есть редактор
             </p>
             {error ? <p className="mt-2 text-center text-sm text-[#B42318]">{error}</p> : null}
           </div>
@@ -361,6 +360,7 @@ export function HomeScreen() {
       />
 
       <PricingDialog
+        key={pricingOpen ? "open" : "closed"}
         open={pricingOpen}
         onOpenChange={setPricingOpen}
         balance={user?.pages_balance ?? null}

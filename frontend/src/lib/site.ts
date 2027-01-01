@@ -21,7 +21,7 @@ export const LEGAL_ENTITY =
   `${SELLER_STATUS} ${SELLER_NAME}, ИНН ${SELLER_INN}`;
 
 export const MAX_UPLOAD_MB = 100;
-export const MAX_PAGES_HINT = "без жёсткого лимита по объёму пакета; списываются страницы с баланса";
+export const MAX_PAGES_HINT = "без жёсткого лимита по объёму; списываются страницы с баланса";
 
 export const DEMO_SOURCE_HREF = "/demos/demo-source.pdf";
 export const DEMO_TRANSLATED_HREF = "/demos/demo-translated.pdf";

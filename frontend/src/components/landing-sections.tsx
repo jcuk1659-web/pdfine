@@ -8,7 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, createPayment } from "@/lib/api";
 import { reachGoal } from "@/lib/metrika";
-import { estimatePrice, PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
+import {
+  MAX_CHECKOUT_PAGES,
+  MIN_PAYMENT_RUB,
+  PAGE_RATE_RUB,
+  formatRub,
+  minCheckoutPages,
+  quotePages,
+} from "@/lib/pricing";
 import { pagesWord } from "@/lib/languages";
 import {
   DEMO_SOURCE_HREF,
@@ -33,7 +40,7 @@ const STEPS = [
   },
   {
     title: "Оплата и скачивание",
-    text: "Докупаете страницы пакетом и забираете готовый PDF.",
+    text: "Оплачиваете оставшиеся страницы и забираете готовый PDF.",
   },
 ] as const;
 
@@ -60,7 +67,7 @@ function faqItems(freePages: number): { q: string; a: string }[] {
   return [
     {
       q: "Сколько стоит перевод одной страницы?",
-      a: `Ориентир — от ${PAGE_RATE_RUB} ₽ за страницу. Для короткого файла есть пакет на 10 страниц за 59 ₽. Выгоднее брать пакеты на 30, 150 и 600 страниц.`,
+      a: `${PAGE_RATE_RUB} ₽ за страницу. Минимальная оплата — ${MIN_PAYMENT_RUB} ₽ за ${minCheckoutPages()} страниц. Если файлу нужно больше, платите ровно за оставшиеся страницы.`,
     },
     {
       q: "Что входит в бесплатную пробу?",
@@ -88,7 +95,7 @@ function faqItems(freePages: number): { q: string; a: string }[] {
     },
     {
       q: "Как купить страницы?",
-      a: "На сайте: откройте тарифы, выберите пакет и оплатите картой. После оплаты страницы появятся на балансе, и можно доперевести тот же файл.",
+      a: "На сайте: укажите нужное число страниц и оплатите картой. После оплаты страницы появятся на балансе, и можно доперевести тот же файл.",
     },
     {
       q: "Что делать, если перевод неудачный?",
@@ -96,7 +103,7 @@ function faqItems(freePages: number): { q: string; a: string }[] {
     },
     {
       q: "Есть ли договор и закрывающие документы для юрлиц?",
-      a: "Обычно достаточно оплаты пакета на сайте. Для счёта и закрывающих документов напишите в поддержку — уточним формат под ваш объём.",
+      a: "Обычно достаточно оплаты страниц на сайте. Для счёта и закрывающих документов напишите в поддержку — уточним формат под ваш объём.",
     },
   ];
 }
@@ -113,12 +120,25 @@ export function LandingSections({
   onScrollUpload,
 }: LandingSectionsProps) {
   const [pagesInput, setPagesInput] = useState("30");
-  const [payingId, setPayingId] = useState("");
+  const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState("");
-  const estimate = useMemo(() => {
+  const quote = useMemo(() => {
     const parsed = Number.parseInt(pagesInput, 10);
-    return estimatePrice(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
+    return quotePages(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
   }, [pagesInput]);
+
+  async function buyPages(pages: number) {
+    setPayError("");
+    setPaying(true);
+    reachGoal("buy_click");
+    try {
+      const created = await createPayment(pages, undefined, balance);
+      window.location.href = created.confirmation_url;
+    } catch (err: unknown) {
+      setPayError(err instanceof ApiError ? err.message : "Не удалось открыть оплату.");
+      setPaying(false);
+    }
+  }
   const faq = useMemo(() => faqItems(freePages), [freePages]);
 
   return (
@@ -186,60 +206,13 @@ export function LandingSections({
           Стоимость
         </h2>
         <p className="mx-auto mt-2 max-w-xl text-center text-sm text-[#66737D] sm:text-base">
-          От {PAGE_RATE_RUB} ₽ за страницу. Пакеты не сгорают.
+          {PAGE_RATE_RUB} ₽ за страницу. Страницы не сгорают.
         </p>
-        <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-2 xl:grid-cols-4">
-          {PAGE_PACKAGES.map((item) => (
-            <article
-              key={item.id}
-              className={
-                item.featured
-                  ? "relative rounded-2xl bg-white p-5 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E]"
-                  : "relative rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]"
-              }
-            >
-              {item.badge ? (
-                <span className="absolute -top-2.5 right-3 rounded-full bg-[#18757E] px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                  {item.badge}
-                </span>
-              ) : null}
-              <p className="text-sm text-[#5E6A75]">
-                {item.pages} {pagesWord(item.pages)}
-              </p>
-              <p className="mt-1 text-2xl font-extrabold text-[#1B242C]">{item.price}</p>
-              <p className="mt-1 text-sm text-[#18757E]">
-                {(item.priceRub / item.pages).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ₽/стр
-              </p>
-              <p className="mt-2 text-sm text-[#3C4953]">{item.note}</p>
-              <Button
-                type="button"
-                disabled={Boolean(payingId)}
-                onClick={() => {
-                  setPayError("");
-                  setPayingId(item.id);
-                  reachGoal("buy_click");
-                  void createPayment(item.id, 1, undefined, balance)
-                    .then((created) => {
-                      window.location.href = created.confirmation_url;
-                    })
-                    .catch((err: unknown) => {
-                      setPayError(err instanceof ApiError ? err.message : "Не удалось открыть оплату.");
-                      setPayingId("");
-                    });
-                }}
-                className="mt-4 h-10 w-full rounded-xl bg-[#18757E] text-sm font-semibold text-white hover:bg-[#14656d]"
-              >
-                {payingId === item.id ? "Открываю оплату…" : "Купить"}
-              </Button>
-            </article>
-          ))}
-        </div>
-        {payError ? <p className="mt-3 text-center text-sm text-[#B42318]">{payError}</p> : null}
-
-        <div className="mx-auto mt-8 max-w-lg rounded-2xl bg-white p-5 ring-1 ring-[#E6EBEF]">
-          <h3 className="font-bold text-[#1B242C]">Калькулятор</h3>
+        <div className="mx-auto mt-6 max-w-lg rounded-2xl bg-white p-5 shadow-[0_12px_32px_rgba(24,117,126,0.12)] ring-2 ring-[#18757E] sm:mt-8">
+          <h3 className="font-bold text-[#1B242C]">Оплата за нужные страницы</h3>
           <p className="mt-1 text-sm text-[#66737D]">
-            Сколько страниц нужно — покажем минимальный пакет, который это покрывает.
+            Укажите, сколько страниц нужно. Минимальная оплата — {formatRub(MIN_PAYMENT_RUB)} за{" "}
+            {minCheckoutPages()} {pagesWord(minCheckoutPages())}.
           </p>
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
             <label className="flex flex-col gap-1.5 text-sm text-[#5E6A75]">
@@ -248,7 +221,7 @@ export function LandingSections({
                 type="number"
                 inputMode="numeric"
                 min={1}
-                max={5000}
+                max={MAX_CHECKOUT_PAGES}
                 value={pagesInput}
                 onChange={(event) => {
                   const raw = event.target.value;
@@ -258,7 +231,7 @@ export function LandingSections({
                   }
                   const next = Number.parseInt(raw, 10);
                   if (!Number.isFinite(next)) return;
-                  setPagesInput(String(Math.min(5000, Math.max(0, next))));
+                  setPagesInput(String(Math.min(MAX_CHECKOUT_PAGES, Math.max(0, next))));
                 }}
                 onBlur={() => {
                   if (!pagesInput || Number.parseInt(pagesInput, 10) < 1) setPagesInput("1");
@@ -269,32 +242,24 @@ export function LandingSections({
             <div className="rounded-xl bg-[#F4F7F8] px-4 py-3 sm:min-w-40">
               <p className="text-xs tracking-wide text-[#6A7681] uppercase">К оплате</p>
               <p className="mt-0.5 text-2xl font-extrabold text-[#1B242C]">
-                {estimate.priceRub.toLocaleString("ru-RU")} ₽
+                {formatRub(quote.priceRub)}
               </p>
-              <p className="mt-0.5 text-xs text-[#5E6A75]">{estimate.label}</p>
+              <p className="mt-0.5 text-xs text-[#5E6A75]">
+                {quote.pages} {pagesWord(quote.pages)}
+                {quote.raisedToMin ? ", минимальная оплата" : ""}
+              </p>
             </div>
           </div>
           <Button
             type="button"
-            disabled={Boolean(payingId)}
-            onClick={() => {
-              setPayError("");
-              setPayingId(estimate.packId);
-              reachGoal("buy_click");
-              void createPayment(estimate.packId, estimate.packCount, undefined, balance)
-                .then((created) => {
-                  window.location.href = created.confirmation_url;
-                })
-                .catch((err: unknown) => {
-                  setPayError(err instanceof ApiError ? err.message : "Не удалось открыть оплату.");
-                  setPayingId("");
-                });
-            }}
+            disabled={paying}
+            onClick={() => void buyPages(quote.requestedPages)}
             className="mt-4 h-11 w-full rounded-xl bg-[#18757E] font-semibold text-white hover:bg-[#14656d]"
           >
-            {payingId === estimate.packId ? "Открываю оплату…" : "Перейти к оплате"}
+            {paying ? "Открываю оплату…" : "Перейти к оплате"}
           </Button>
         </div>
+        {payError ? <p className="mt-3 text-center text-sm text-[#B42318]">{payError}</p> : null}
       </section>
 
       <section id="security" className="scroll-mt-8">

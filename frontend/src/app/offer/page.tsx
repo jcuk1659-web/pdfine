@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { LegalPage } from "@/components/legal-page";
-import { PAGE_PACKAGES, PAGE_RATE_RUB } from "@/lib/pricing";
+import { MIN_PAYMENT_RUB, PAGE_RATE_RUB, minCheckoutPages } from "@/lib/pricing";
 import { SELLER_INN, SELLER_NAME, SELLER_STATUS, SITE_NAME, SUPPORT_EMAIL } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -17,7 +17,7 @@ export default function OfferPage() {
       <p>
         Настоящий документ является предложением заключить договор на использование сервиса{" "}
         {SITE_NAME} (перевод PDF с сохранением вёрстки) на условиях ниже. Акцепт — загрузка
-        файла, регистрация сессии или оплата пакета страниц.
+        файла, регистрация сессии или оплата страниц.
       </p>
       <h2 className="pt-2 text-lg font-bold text-[#1B242C]">1. Услуга</h2>
       <p>
@@ -27,10 +27,10 @@ export default function OfferPage() {
       </p>
       <h2 className="pt-2 text-lg font-bold text-[#1B242C]">2. Стоимость</h2>
       <p>
-        Ориентир — от {PAGE_RATE_RUB} ₽ за страницу. Актуальные пакеты:{" "}
-        {PAGE_PACKAGES.map((p) => `${p.pages} страниц — ${p.price}`).join("; ")}. Страницы на
-        балансе не сгорают, пока действует аккаунт. Бесплатная проба для нового пользователя
-        ограничена числом страниц, указанным на сайте.
+        Стоимость — {PAGE_RATE_RUB} ₽ за страницу. Минимальная оплата — {MIN_PAYMENT_RUB} ₽
+        ({minCheckoutPages()} страниц): если для файла нужно меньше, на баланс зачисляется{" "}
+        {minCheckoutPages()} страниц. Страницы на балансе не сгорают, пока действует аккаунт.
+        Бесплатная проба для нового пользователя ограничена числом страниц, указанным на сайте.
       </p>
       <h2 className="pt-2 text-lg font-bold text-[#1B242C]">3. Качество и возврат</h2>
       <p>
