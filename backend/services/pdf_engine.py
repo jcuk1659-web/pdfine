@@ -537,6 +537,11 @@ def translate_pdf(
         logger.info("Страниц: %s, текстовых блоков: %s", pages, len(blocks))
         if not any(_needs_translation(block.text) for block in blocks):
             if _page_has_images(document, set(selected_pages)):
+                if _ocr_enabled():
+                    raise PdfEngineError(
+                        "Не удалось прочитать текст на скане. "
+                        "Загрузите более чёткий PDF или файл, где текст можно выделить."
+                    )
                 raise PdfEngineError(
                     "Похоже на скан или текст только на картинках. "
                     "Включите OCR_ENABLED=true в .env и установите Tesseract, "
@@ -892,7 +897,8 @@ def _ocr_image_text_blocks(
         # Only OCR scan-like pages. Running Tesseract on every illustrated
         # text PDF hangs/kills uvicorn and the upload UI looks like a reload.
         native = by_page.get(page_index) or []
-        native_letters = sum(len(re.findall(r"\S", block.text)) for block in native)
+        # Digits in a scan text layer are not a text page. Count letters only.
+        native_letters = sum(1 for block in native for char in block.text if char.isalpha())
         if native_letters >= _OCR_SPARSE_NATIVE_LIMIT:
             continue
         if not images and native_letters >= _OCR_SPARSE_NATIVE_LIMIT:
@@ -1673,6 +1679,64 @@ def _blanks_filled(source: str, translated: str) -> bool:
     return translated_letters > source_letters + 2
 
 
+def _kept_latin_name(source: str) -> bool:
+    """True when the fragment is a short Latin name or brand, not a sentence."""
+
+    words = re.findall(r"[A-Za-z]+", source or "")
+    if not words or len(words) > 4:
+        return False
+    if re.search(r"\b[a-z]{3,}\b", source or ""):
+        return False
+    return all(word[:1].isupper() for word in words)
+
+
+def _incomplete_russian(source: str, translated: str, target_lang: str) -> bool:
+    """True when a RU translation still leaves the source language in place."""
+
+    if (target_lang or "").lower() != "ru":
+        return False
+    if not _needs_translation(source) or _unreadable_source(source):
+        return False
+    if _already_in_target(source, target_lang):
+        return False
+    _src_cyr, src_lat, src_cjk = _letter_counts(source)
+    dst_cyr, dst_lat, dst_cjk = _letter_counts(translated)
+    if src_cjk >= 2:
+        if dst_cyr < 2 and dst_cjk >= 2:
+            return True
+        return dst_cjk >= 4 and dst_cjk >= dst_cyr
+    if src_lat < 4 or _has_cyrillic(source):
+        return False
+    if _kept_latin_name(source) and (translated.strip() == source.strip() or dst_cyr < 2):
+        return False
+    if dst_cyr < 2:
+        words = re.findall(r"[A-Za-z]+", source)
+        # Short labels, codes and units often stay Latin on purpose.
+        return len(words) >= 3 or src_lat >= 16
+    if dst_lat >= 12 and dst_lat > dst_cyr:
+        return True
+    return _leftover_english(source, translated, target_lang)
+
+
+def _retry_source_lang(source_lang: str, text: str) -> str:
+    requested = (source_lang or "auto").lower()
+    if requested not in {"", "auto"}:
+        return requested
+    if _has_cjk(text):
+        return "zh"
+    return "en"
+
+
+def _better_russian_retry(source: str, current: str, retry: str, target_lang: str) -> bool:
+    prepared_retry = _prepare_translated_text(source, retry, target_lang)
+    if not prepared_retry.strip():
+        return False
+    if not _incomplete_russian(source, prepared_retry, target_lang):
+        return True
+    prepared_current = _prepare_translated_text(source, current, target_lang)
+    return _letter_counts(prepared_retry)[0] > _letter_counts(prepared_current)[0]
+
+
 def _leftover_english(source: str, translated: str, target_lang: str) -> bool:
     if (target_lang or "").lower() != "ru":
         return False
@@ -2183,19 +2247,17 @@ def _translated_jobs(
                     profile=profile,
                 )
 
-            # Per-fragment retry when RU still has no Cyrillic (echoed EN bodies).
+            # Retry fragments that never became Russian, including a stray Cyrillic letter.
             stale: dict[str, str] = {}
             for index, block in enumerate(page_blocks):
                 key = str(index)
                 candidate = (translated_map.get(key) or "").strip()
-                prepared = _prepare_translated_text(block.text, candidate, target_lang)
-                if _expects_cyrillic_ru(block.text, target_lang) and (
-                    not _has_cyrillic(prepared) or _equivalent(block.text, prepared)
-                ):
+                prepared = _prepare_translated_text(block.text, candidate or block.text, target_lang)
+                if _incomplete_russian(block.text, prepared, target_lang):
                     stale[key] = block.text
             if stale:
                 logger.warning(
-                    "На странице %s без кириллицы: %s фрагм., повторяю по одному",
+                    "На странице %s перевод неполный: %s фрагм., повторяю по одному",
                     page_index + 1,
                     len(stale),
                 )
@@ -2203,22 +2265,23 @@ def _translated_jobs(
                     single = translator.translate_page(
                         {key: source_text},
                         page_number=page_index + 1,
-                        source_lang=retry_source,
+                        source_lang=_retry_source_lang(retry_source, source_text),
                         target_lang=target_lang,
                         profile=profile,
                     )
-                    if key in single and single[key].strip():
-                        translated_map[key] = single[key]
-                # Second pass for stubborn echoes (long academic paragraphs).
+                    retry = (single.get(key) or "").strip()
+                    current = (translated_map.get(key) or "").strip()
+                    if retry and _better_russian_retry(source_text, current or source_text, retry, target_lang):
+                        translated_map[key] = retry
                 still_stale: dict[str, str] = {}
                 for key, source_text in stale.items():
                     candidate = (translated_map.get(key) or "").strip()
-                    prepared = _prepare_translated_text(source_text, candidate, target_lang)
-                    if not _has_cyrillic(prepared) or _equivalent(source_text, prepared):
+                    prepared = _prepare_translated_text(source_text, candidate or source_text, target_lang)
+                    if _incomplete_russian(source_text, prepared, target_lang):
                         still_stale[key] = source_text
                 if still_stale:
                     logger.warning(
-                        "На странице %s повторно без кириллицы: %s фрагм.",
+                        "На странице %s перевод всё ещё неполный: %s фрагм.",
                         page_index + 1,
                         len(still_stale),
                     )
@@ -2226,40 +2289,14 @@ def _translated_jobs(
                         single = translator.translate_page(
                             {key: source_text},
                             page_number=page_index + 1,
-                            source_lang="en" if retry_source == "auto" else retry_source,
+                            source_lang=_retry_source_lang(retry_source, source_text),
                             target_lang=target_lang,
                             profile=profile,
                         )
-                        if key in single and single[key].strip():
-                            translated_map[key] = single[key]
-
-            leftover: dict[str, str] = {}
-            for index, block in enumerate(page_blocks):
-                key = str(index)
-                candidate = (translated_map.get(key) or "").strip()
-                prepared = _prepare_translated_text(block.text, candidate, target_lang)
-                if _leftover_english(block.text, prepared, target_lang):
-                    leftover[key] = block.text
-            if leftover:
-                logger.warning(
-                    "На странице %s остался английский текст: %s фрагм., повторяю",
-                    page_index + 1,
-                    len(leftover),
-                )
-                for key, source_text in leftover.items():
-                    single = translator.translate_page(
-                        {key: source_text},
-                        page_number=page_index + 1,
-                        source_lang="en" if retry_source == "auto" else retry_source,
-                        target_lang=target_lang,
-                        profile=profile,
-                    )
-                    retry = (single.get(key) or "").strip()
-                    if not retry:
-                        continue
-                    prepared_retry = _prepare_translated_text(source_text, retry, target_lang)
-                    if not _leftover_english(source_text, prepared_retry, target_lang):
-                        translated_map[key] = retry
+                        retry = (single.get(key) or "").strip()
+                        current = (translated_map.get(key) or "").strip()
+                        if retry and _better_russian_retry(source_text, current or source_text, retry, target_lang):
+                            translated_map[key] = retry
 
             for index, block in enumerate(page_blocks):
                 candidate = translated_map.get(str(index), "")

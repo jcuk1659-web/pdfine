@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 
 from backend.services.pdf_engine import (  # noqa: E402
     _already_in_target,
+    _incomplete_russian,
     _leftover_english,
     _prepare_translated_text,
     _unreadable_source,
@@ -104,6 +105,42 @@ def main() -> None:
     _check(
         "chinese price still required",
         _prepare_translated_text(chinese_price, "Цена: 20 юаней", "ru") == chinese_price,
+    )
+    _check(
+        "stray cyrillic still incomplete",
+        _incomplete_russian(
+            "Please review the attached service schedule.",
+            "Please review the attached service schedule. я",
+            "ru",
+        ),
+    )
+    _check(
+        "partial english still incomplete",
+        _incomplete_russian(
+            "The warranty covers parts and labour.",
+            "Гарантия covers parts and labour.",
+            "ru",
+        ),
+    )
+    _check(
+        "chinese leftover incomplete",
+        _incomplete_russian("本合同自签字之日起生效", "本合同自签字之日起生效", "ru"),
+    )
+    _check(
+        "kept latin name stays",
+        not _incomplete_russian("Siemens Energy", "Siemens Energy", "ru"),
+    )
+    _check(
+        "short latin label stays",
+        not _incomplete_russian("Fig. 2", "Fig. 2", "ru"),
+    )
+    _check(
+        "good russian complete",
+        not _incomplete_russian(
+            "The warranty covers parts and labour.",
+            "Гарантия покрывает детали и работу.",
+            "ru",
+        ),
     )
     print("all guards passed")
 
