@@ -311,10 +311,8 @@ export function HomeScreen() {
                 "Перевожу…"
               ) : (
                 <>
-                  <span className="sm:hidden">Перевести бесплатно</span>
-                  <span className="hidden sm:inline">
-                    Перевести {freePages} {pagesWord(freePages)} бесплатно
-                  </span>
+                  <span className="sm:hidden">Загрузить PDF</span>
+                  <span className="hidden sm:inline">Загрузить PDF и проверить перевод</span>
                 </>
               )}
             </Button>

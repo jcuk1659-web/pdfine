@@ -196,7 +196,7 @@ export function LandingSections({
             onClick={onScrollUpload}
             className="h-11 rounded-xl bg-[#18757E] px-6 font-semibold text-white hover:bg-[#14656d]"
           >
-            Попробовать {freePages} {pagesWord(freePages)} бесплатно
+            Загрузить PDF и проверить перевод
           </Button>
         </div>
       </section>
@@ -318,7 +318,7 @@ export function LandingSections({
           <div>
             <p className="text-lg font-extrabold tracking-tight text-[#1B242C]">pdfine</p>
             <p className="mt-2 text-sm text-[#66737D]">
-              Перевод PDF с сохранением вёрстки. Первые {freePages} {pagesWord(freePages)} — бесплатно.
+              Перевод PDF с сохранением вёрстки. Первые {freePages} {pagesWord(freePages)} бесплатно, дальше {PAGE_RATE_RUB} ₽ за страницу.
             </p>
           </div>
           <div>

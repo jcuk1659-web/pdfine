@@ -813,7 +813,7 @@ export function EditorScreen({ documentId }: { documentId: string }) {
   }
 
   return (
-    <main className="min-h-screen bg-[#F8F9FA] px-4 py-5 sm:px-6">
+    <main className="min-h-screen bg-[#F8F9FA] px-4 py-5 pb-28 sm:px-6">
       <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-3">
         <Link href="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-[#3C4953]">
           <ArrowLeft className="size-4" />
@@ -1004,6 +1004,40 @@ export function EditorScreen({ documentId }: { documentId: string }) {
             ) : null}
           </section>
         </>
+      ) : null}
+
+      {document && document.status !== "translating" && pagesDue(document) > 0 ? (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E6EBEF] bg-white/95 px-4 py-3 shadow-[0_-10px_30px_rgba(27,36,44,0.08)] backdrop-blur">
+          <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-[#3C4953]">
+              {paywallOfferText(
+                pagesDue(document),
+                user?.pages_balance ?? document.pages_balance ?? 0,
+              )}
+            </p>
+            <Button
+              type="button"
+              disabled={busy || paying}
+              onClick={() => {
+                if ((user?.pages_balance ?? document.pages_balance ?? 0) > 0) {
+                  void continuePaidPages();
+                  return;
+                }
+                void openNeededCheckout();
+              }}
+              className="h-11 shrink-0 rounded-xl bg-[#18757E] px-4 text-sm font-semibold text-white hover:bg-[#14656d]"
+            >
+              {paying
+                ? "Открываю оплату…"
+                : (user?.pages_balance ?? document.pages_balance ?? 0) > 0
+                  ? "Перевести остальное"
+                  : buyRestLabel(
+                      pagesDue(document),
+                      user?.pages_balance ?? document.pages_balance ?? 0,
+                    )}
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       <PricingDialog
