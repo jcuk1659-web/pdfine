@@ -29,7 +29,7 @@ from backend.services.pdf_engine import (
     render_page_previews,
     translate_pdf,
 )
-from backend.services.users import charge_pages, refund_pages
+from backend.services.users import BalanceError, charge_pages, refund_pages
 
 logger = logging.getLogger(__name__)
 
